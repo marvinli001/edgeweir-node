@@ -24,7 +24,7 @@ Edge node for [Edgeweir](https://github.com/marvinli001/edgeweir): the `edgeweir
 | Error pages | 403 / 429 / 502 / 503 / 504 from site templates or built-in pages (Chinese and English), optionally replacing origin errors; platform pages for unknown and disabled sites; `X-Request-Id` |
 | Statistics and logs | Per-minute statistics of sites and layer-4 applications (persisted, resumed by sequence), Top URL / IP and bounded dimensions: countries, networks (ASN), referring hosts, browsers / operating systems / devices, HTTP and TLS versions, block reasons and challenges; sampled access logs (off by default) with User-Agent, Referer, protocol, country, origin and block reason, optionally the query string, request headers and the connection's peer address, and blocked requests logged whatever the sample rate; `edgeweir-node accesslog` shows requests live on the node |
 | Probes and host metrics | Regional probes `edgeweir-node probe` (no OpenResty) and nodes that also probe: TCP, HTTP and HTTPS checks of the targets the console names, reporting latency and loss; the edge listeners' health endpoint `/.edgeweir/health`; heartbeats carry CPU, load, memory, egress bandwidth and active connections |
-| GeoIP | Local MMDB lookups; release images bundle IPinfo Lite (country, ASN) |
+| GeoIP | Local MMDB lookups; release images and packages bundle IPinfo Lite (country, ASN) |
 | Configuration reliability | Validated apply, rollback on activation failure, persisted last-known-good (LKG) configuration; serves LKG while the console is unreachable |
 | Signed upgrades | `supervise` parent process, locally pinned release source and trust anchor, node-group trials, automatic rollback |
 
@@ -203,7 +203,7 @@ AWS EC2 and Lightsail public IPv4 may not appear on a local interface. On detect
 
 | Database | Source | Flag |
 | --- | --- | --- |
-| IPinfo Lite (country, ASN) | Bundled in release images at `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb` (downloaded at build time; the adjacent `NOTICE` records download time and sha256); not bundled in packages or archives | `--geoip-ipinfo` |
+| IPinfo Lite (country, ASN) | Release images, deb and rpm install the database at `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb` (downloaded at build time; the adjacent `NOTICE` records download time and sha256). For manual tar.gz installs, copy both files from `geoip/` to that directory | `--geoip-ipinfo` |
 | City (subdivisions) | Operator-provided | `--geoip-city` |
 | ASN | Operator-provided | `--geoip-asn` |
 
@@ -309,6 +309,8 @@ edgeweir-node version
 | `--state-dir` | `/var/lib/edgeweir-node` (`--probe`: `/var/lib/edgeweir-probe`) | State directory of the identity |
 | `--timeout` | `30s` | Timeout of the check |
 
+When effective memory (the smaller of physical RAM and cgroup v2 memory limits, excluding swap) is below 1 GiB, the node defaults to one nginx worker, one image worker (96 MiB) and one Markdown worker (64 MiB). The minimum interval between structural reloads increases from 2s to 30s. Flags override environment variables, which override these defaults.
+
 | `run` flag | Default | Description |
 | --- | --- | --- |
 | `--manage-nginx` | off | Run OpenResty as a supervised child process (set by the container and the systemd unit) |
@@ -354,7 +356,8 @@ edgeweir-node version
 | `--tag-dict-mb` | `64` | Cache-Tag index (`lua_shared_dict edgeweir_tags`: tags and key epoch of cached objects, for purges by tag), MiB |
 | `--rate-limit-dict-kb` | `256` | Rate-limit counter store of each published site (`lua_shared_dict edgeweir_rate_<hex site id>`), KiB, 64–65536; new counters pass when it is full |
 | `--l4-dict-mb` | `32` | Layer-4 table store (`lua_shared_dict edgeweir_l4`: the current and the previous table of layer-4 applications with their IP lists), MiB |
-| `--stream-shutdown-timeout` | `0` | After a reload, the old workers close the connections they still serve (long layer-4 connections, WebSockets) after this long (`worker_shutdown_timeout`); `0` serves them until they end |
+| `--stream-shutdown-timeout` | `2m` | Old workers close remaining connections after this time (30s below 1 GiB), including SSE, WebSockets and layer-4 sessions. Set `0` to wait indefinitely. |
+| `--reload-timeout` | `15s` | Wait for workers to confirm the new configuration (60s below 1 GiB). A timeout triggers backoff across revisions. |
 | `--kernel-bans` | `auto` | Write platform bans into nftables: `auto` (`nft` works and `CAP_NET_ADMIN` granted), `off` |
 | `--nft-bin` | `nft` | nftables binary |
 | `--modsecurity-module` | `auto` | ModSecurity-nginx dynamic module: `auto` (the `modules/` directory of the edgeweir-openresty that `--nginx-bin` belongs to), a file path, or `off`; loaded only while a site runs the OWASP CRS |
@@ -386,7 +389,7 @@ Signed Lua API 2 packages with node scope require `extensions-v1`, `extensions-v
 | `/run/edgeweir-node/{edge,origin,origin-noverify}.sock`, `origin[-noverify]-{h2,grpc}.sock` | Local edge listener and internal origin layers |
 | `/run/edgeweir-node/l4.sock` | Control relay of the stream subsystem (with layer-4 applications) |
 | `/usr/share/edgeweir-node/lua` | Lua modules |
-| `/usr/share/edgeweir-node/geoip` | IPinfo Lite database and `NOTICE` (container image) |
+| `/usr/share/edgeweir-node/geoip` | IPinfo Lite database and `NOTICE` |
 | `/usr/lib/edgeweir-openresty` | OpenResty (`nginx/sbin/nginx`), the ModSecurity module in `modules/` |
 | `/usr/share/edgeweir-openresty/crs` | OWASP CRS |
 | `:80` | HTTP listener before any configuration; afterwards as configured |
@@ -404,7 +407,7 @@ make docker        # image (builds edgeweir-openresty too); bundles IPinfo Lite 
 make openresty-packages ARCH=arm64   # edgeweir-openresty deb / rpm and SBOM into out/openresty/
 make e2e           # container smoke test: fake console + node + whoami origins
 make proto-check   # regenerate from the proto tag and check for drift
-make snapshot      # local goreleaser snapshot (unsigned)
+make snapshot      # unsigned snapshot, includes IPinfo Lite when IPINFO_TOKEN is set
 make package-check # check the packages in dist/: build tags, NOTICE, LICENSE, Lua modules
 make notice        # regenerate NOTICE after changing go.mod
 ```
@@ -419,7 +422,7 @@ Conventions and proto generation: [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese).
 
 ## Verify release artifacts
 
-Releases are built in GitHub Actions from the tagged source and are reproducible (`-trimpath`, commit timestamps); the IPinfo Lite copy in a container image is identified by the sha256 in its `NOTICE`. The edgeweir-openresty packages are built from the sources pinned in `packaging/openresty/sources.lock`: every source is checked against its SHA-256 and, where upstream signs it, its PGP signature against a pinned key; the same inputs build byte-identical packages. `checksums.txt` covers every archive, package (edgeweir-openresty included) and SBOM and is signed with cosign keyless; each artifact carries a SLSA build provenance attestation.
+Releases are built in GitHub Actions from the tagged source and are reproducible (`-trimpath`, commit timestamps); each bundled IPinfo Lite copy is identified by the sha256 in its `NOTICE`. The edgeweir-openresty packages are built from the sources pinned in `packaging/openresty/sources.lock`: every source is checked against its SHA-256 and, where upstream signs it, its PGP signature against a pinned key; the same inputs build byte-identical packages. `checksums.txt` covers every archive, package (edgeweir-openresty included) and SBOM and is signed with cosign keyless; each artifact carries a SLSA build provenance attestation.
 
 ```sh
 cosign verify-blob \

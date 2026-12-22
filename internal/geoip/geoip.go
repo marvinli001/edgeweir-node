@@ -1,5 +1,5 @@
 // Package geoip serves local MMDBs: the IPinfo Lite database bundled into the
-// release container image at build time, plus operator-provided City / ASN
+// release packages and container image, plus operator-provided City / ASN
 // databases. It never downloads data or sends visitor addresses outside the node.
 package geoip
 
@@ -21,9 +21,7 @@ import (
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 )
 
-// BundledIPinfoPath is where the release container image installs the IPinfo
-// Lite database downloaded when it was built. Packages do not ship one; they
-// need an explicit --geoip-ipinfo path.
+// BundledIPinfoPath is where release installations put the IPinfo Lite MMDB.
 const BundledIPinfoPath = "/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb"
 
 type Databases struct {

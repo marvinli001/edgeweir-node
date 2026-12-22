@@ -1,5 +1,5 @@
 // Command check fails when the agent would not serve an IPinfo Lite MMDB. The
-// image build runs it on the downloaded database, so a format change breaks
+// release builds run it on the downloaded database, so a format change breaks
 // the build instead of the nodes.
 package main
 

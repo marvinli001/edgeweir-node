@@ -130,6 +130,7 @@ type Config struct {
 	WatchBackoffMax    time.Duration // default 30s
 	PushTimeout        time.Duration // retry budget for pushing a site table, default 15s
 	ReloadTimeout      time.Duration // wait for workers running a new nginx.conf, default 15s
+	ReloadMinInterval  time.Duration // pause after a confirmed structural reload
 	TestTimeout        time.Duration // `nginx -t` of a new nginx.conf, default 60s
 	RPCTimeout         time.Duration // unary RPC timeout, default 30s
 	// CacheUsageInterval is how often the cache zones' disk usage is
@@ -233,6 +234,7 @@ func (c *Config) setDefaults() {
 	def(&c.WatchBackoffMax, 30*time.Second)
 	def(&c.PushTimeout, 15*time.Second)
 	def(&c.ReloadTimeout, 15*time.Second)
+	def(&c.ReloadMinInterval, 2*time.Second)
 	def(&c.TestTimeout, time.Minute)
 	def(&c.RPCTimeout, 30*time.Second)
 	def(&c.CacheUsageInterval, 10*time.Minute)
@@ -333,6 +335,7 @@ type Agent struct {
 	purgeRetryAt time.Time
 	unreported   []*nodev1.ReportTaskResultRequest
 	conf         []byte // nginx.conf currently installed
+	tierRefresh  bool   // renewed tier certificate still needs activation
 	state        nodev1.ApplyState
 	message      string
 	dpHealthy    bool
@@ -358,6 +361,12 @@ type Agent struct {
 	reportCh     chan struct{}
 	taskCh       chan struct{}
 	purgeCh      chan struct{} // wakes purgeLoop
+
+	// Protected by activationMu, across revisions. Nonzero backoff means
+	// a reload may still complete after the previous file was restored.
+	reloadAfter   time.Time
+	reloadBackoff time.Duration
+	reloadTimer   *time.Timer
 
 	// Dynamic bans (bans.go). banMu serializes changes of the applied
 	// state and writes of bans to the data plane.
@@ -559,7 +568,12 @@ func (a *Agent) run(parent context.Context) error {
 			a.log.Debug("loop stopped", "loop", name)
 		}()
 	}
-	defer wg.Wait()
+	defer func() {
+		wg.Wait()
+		if a.reloadTimer != nil {
+			a.reloadTimer.Stop()
+		}
+	}()
 
 	// nginx outlives the other loops: its statistics counters are saved to
 	// disk (statsLoop) before it stops. Deferred after wg.Wait, so this

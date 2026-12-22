@@ -442,11 +442,10 @@ type data struct {
 }
 
 // tierData is the tiered cache in nginx.conf: the tier layer towards the
-// upper tiers (Lower) and the tier listener for the lower tiers (Listen),
+// upper tiers and the optional tier listener for the lower tiers (Listen),
 // both authenticated with the node certificate (CertFile, KeyFile) against
 // the node CA (CAFile).
 type tierData struct {
-	Lower                     bool
 	Listen                    []string
 	CertFile, KeyFile, CAFile string
 }
@@ -475,7 +474,7 @@ func tierEdge(root data) data {
 
 func buildTierData(p Params, plan *configir.Plan) (*tierData, error) {
 	t := plan.Tier
-	if t == nil || (!t.Lower && !t.Listen) {
+	if t == nil {
 		return nil, nil
 	}
 	for _, f := range []string{t.CertPath, t.KeyPath, t.CAPath} {
@@ -486,7 +485,7 @@ func buildTierData(p Params, plan *configir.Plan) (*tierData, error) {
 	if t.Port == 0 || t.Port > 65535 {
 		return nil, fmt.Errorf("invalid tier port %d", t.Port)
 	}
-	d := &tierData{Lower: t.Lower, CertFile: t.CertPath, KeyFile: t.KeyPath, CAFile: t.CAPath}
+	d := &tierData{CertFile: t.CertPath, KeyFile: t.KeyPath, CAFile: t.CAPath}
 	if t.Listen {
 		d.Listen = []string{fmt.Sprintf("%d ssl", t.Port)}
 		if p.ListenIPv6 {

@@ -93,6 +93,11 @@ func listenerAgent(t *testing.T) (*Agent, *listenerEngine, *fakedataplane.Server
 		Render: render.Params{Prefix: filepath.Join(root, "nginx"), LuaDir: "/lua", CacheDir: filepath.Join(root, "cache"), ControlSocket: dp.Socket, OriginSocket: filepath.Join(root, "origin.sock"), Resolvers: []string{"127.0.0.1"}},
 	}, eng, dataplane.NewClient(dp.Socket), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(a.health.Close)
+	t.Cleanup(func() {
+		if a.reloadTimer != nil {
+			a.reloadTimer.Stop()
+		}
+	})
 	return a, eng, dp
 }
 
@@ -146,6 +151,7 @@ func TestListenerActivationFailureKeepsPrevious(t *testing.T) {
 				t.Fatal(err)
 			}
 			old := bytes.Clone(a.conf)
+			a.reloadAfter = time.Time{}
 			socket, err := net.Listen("tcp4", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -157,13 +163,62 @@ func TestListenerActivationFailureKeepsPrevious(t *testing.T) {
 			}
 			eng.failTest = failure == "precheck"
 			eng.ignoreReload = failure == "unconfirmed reload"
-			if err := a.applyPlan(context.Background(), plan); err == nil {
-				t.Fatal("failed listener activation accepted")
+			if err := a.applyPlan(context.Background(), plan); err == nil || errors.Is(err, errReloadDeferred) {
+				t.Fatalf("expected activation failure, got %v", err)
 			}
 			live, err := os.ReadFile(a.cfg.ConfPath)
 			if err != nil || !bytes.Equal(live, old) || !bytes.Equal(a.conf, old) || a.plan != previous || dp.Table().Revision != 7 {
 				t.Fatalf("failure replaced previous file, plan or site table: %v", err)
 			}
 		})
+	}
+}
+
+func TestUnconfirmedReloadBacksOffAcrossRevisions(t *testing.T) {
+	a, eng, dp := listenerAgent(t)
+	a.cfg.ReloadMinInterval = 500 * time.Millisecond
+	ctx := context.Background()
+	if err := a.applyPlan(ctx, configir.Bootstrap(80)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyPlan(ctx, configir.Bootstrap(81)); !errors.Is(err, errReloadDeferred) {
+		t.Fatalf("minimum interval: %v", err)
+	}
+	hot := configir.Bootstrap(80)
+	hot.Revision = 1
+	if err := a.applyPlan(ctx, hot); err != nil || dp.Table().Revision != 1 {
+		t.Fatalf("hot update throttled: %v", err)
+	}
+	eng.ignoreReload = true
+	var backoff time.Duration
+	for i := range 2 {
+		a.reloadAfter = time.Time{}
+		next := configir.Bootstrap(uint32(81 + i))
+		next.Revision = uint64(2 + i)
+		var perm *permanentError
+		if err := a.applyPlan(ctx, next); err == nil || errors.As(err, &perm) || errors.Is(err, errReloadDeferred) {
+			t.Fatalf("want transient timeout, got %v", err)
+		}
+		if a.reloadBackoff <= backoff {
+			t.Fatal("new revision reset the backoff")
+		}
+		backoff = a.reloadBackoff
+		if err := a.applyPlan(ctx, configir.Bootstrap(85)); !errors.Is(err, errReloadDeferred) {
+			t.Fatalf("revision bypassed cooldown: %v", err)
+		}
+		if eng.reloads != 2+i || dp.Table().Revision != 1 {
+			t.Fatalf("reload storm or early table activation: %d reloads, revision %d", eng.reloads, dp.Table().Revision)
+		}
+	}
+	// A late result with no matching new apply is repaired even offline.
+	dp.LoadConf("late")
+	if a.reconcileDataPlane(ctx) || eng.reloads != 3 {
+		t.Fatal("reconciliation ignored the cooldown")
+	}
+	a.reloadAfter = time.Time{}
+	eng.ignoreReload = false
+	a.reconcileDataPlane(ctx)
+	if eng.reloads != 4 || !a.reconcileDataPlane(ctx) {
+		t.Fatal("late reload did not converge to LKG")
 	}
 }

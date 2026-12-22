@@ -32,6 +32,8 @@ func (e *permanentError) Unwrap() error { return e.err }
 
 const rejectRetryAfter = 5 * time.Minute
 
+var errReloadDeferred = errors.New("waiting for the previous nginx reload to settle")
+
 // permanentUnless wraps err as permanent unless ctx ended (deadline or
 // cancellation): then the step was cut short and is retried.
 func permanentUnless(ctx context.Context, err error) error {
@@ -54,9 +56,13 @@ func (a *Agent) applyTimeout() time.Duration {
 //     zones, resolver) or the engine is not running: write it next to the
 //     live file, `openresty -t`, install it and reload;
 //   - push the site table through the control socket (hot update, no reload).
-func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr error) {
+func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) error {
 	a.activationMu.Lock()
 	defer a.activationMu.Unlock()
+	return a.applyPlanLocked(ctx, plan, false)
+}
+
+func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restoring bool) (resultErr error) {
 	needsBootstrap := false
 	for _, listener := range plan.Listeners {
 		needsBootstrap = needsBootstrap || listener.TLS
@@ -69,7 +75,7 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 			return err
 		}
 	}
-	// The node certificate's copies the tiered cache's servers name.
+	// The private tier socket and public listener both use the node identity.
 	if err := a.prepareTier(plan); err != nil {
 		return err
 	}
@@ -78,6 +84,28 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 	conf, err := render.Render(params, plan)
 	if err != nil {
 		return &permanentError{err}
+	}
+	a.mu.Lock()
+	current := a.conf
+	previousPlan := a.plan
+	previousTable := a.desired
+	previousL4 := a.desiredL4
+	a.mu.Unlock()
+	running := a.engine.Running()
+	structural := !bytes.Equal(conf, current) || !running
+	confirmedLate := false
+	if running && a.reloadBackoff > 0 {
+		// The file on disk was restored, but a worker may have loaded the
+		// candidate in the meantime. Never push a table to the wrong listeners.
+		sctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		st, err := a.dp.Status(sctx)
+		cancel()
+		confirmedLate = err == nil && st.ConfID == render.ConfID(conf)
+		structural = structural || !confirmedLate
+	}
+	if structural && !confirmedLate && !restoring && time.Now().Before(a.reloadAfter) {
+		a.scheduleReloadRetry()
+		return errReloadDeferred
 	}
 	// The session ticket key files nginx.conf names, before `openresty -t`.
 	if err := a.writeTicketKeyFiles(plan); err != nil {
@@ -102,12 +130,6 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 		}
 	}
 
-	a.mu.Lock()
-	current := a.conf
-	previousPlan := a.plan
-	previousTable := a.desired
-	previousL4 := a.desiredL4
-	a.mu.Unlock()
 	touched := false
 	defer func() {
 		if resultErr == nil || !touched {
@@ -119,10 +141,7 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 		if current != nil && !bytes.Equal(current, conf) {
 			restoreErr = fsutil.WriteFileAtomic(a.cfg.ConfPath, current, 0o644)
 			if restoreErr == nil {
-				restoreErr = a.engine.Reload(recovery)
-			}
-			if restoreErr == nil {
-				restoreErr = a.waitForConf(recovery, render.ConfID(current))
+				restoreErr = a.reload(recovery, current)
 			}
 		}
 		if previousTable != nil {
@@ -136,12 +155,18 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 			resultErr = errors.Join(resultErr, fmt.Errorf("restore previous data plane: %w", restoreErr))
 		}
 	}()
-	if !bytes.Equal(conf, current) || !a.engine.Running() {
+	if structural && confirmedLate {
+		if err := fsutil.WriteFileAtomic(a.cfg.ConfPath, conf, 0o644); err != nil {
+			return err
+		}
+		a.reloadConfirmed()
+		a.log.Info("nginx confirmed the previous reload late", "revision", plan.Revision)
+	} else if structural {
 		owned := previousPlan
-		if !a.engine.Running() {
+		if !running {
 			owned = nil
 		}
-		if owned == nil && a.engine.Running() && len(plan.Extensions) > 0 {
+		if owned == nil && running && len(plan.Extensions) > 0 {
 			// nginx can outlive the agent. Only a matching live configuration
 			// proves that the cached plan's sockets are already controlled.
 			sctx, cancel := context.WithTimeout(ctx, a.cfg.PushTimeout)
@@ -171,24 +196,22 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 		if err := fsutil.Rename(next, a.cfg.ConfPath); err != nil {
 			return err
 		}
-		touched = true
-		err = a.engine.Reload(ctx)
-		if err == nil {
-			err = a.waitForConf(ctx, render.ConfID(conf))
-		}
-		if err != nil {
-			// nginx keeps running the previous file after a failed reload;
-			// put it back so that a restart does not pick up the new one.
+		if err = a.reload(ctx, conf); err != nil {
+			// No table was pushed. Restore the file for a restart, but do
+			// not stack another HUP on an unconfirmed reload.
 			if current != nil {
 				if rerr := fsutil.WriteFileAtomic(a.cfg.ConfPath, current, 0o644); rerr != nil {
-					a.log.Error("cannot restore the previous nginx.conf", "err", rerr)
+					return errors.Join(err, fmt.Errorf("restore nginx.conf: %w", rerr))
 				}
 			}
-			return permanentUnless(ctx, err)
+			return err
+		}
+		if !running {
+			// Starting a master leaves no old generation to drain.
+			a.reloadAfter = time.Time{}
 		}
 		a.log.Info("nginx configuration installed and reloaded",
 			"listeners", len(plan.Listeners), "cache_zones", len(plan.CacheZones), "conf", a.cfg.ConfPath)
-		a.removeStaleModSecurityConfs(modsecConf)
 	}
 
 	// Purge markers go in before sites: a data plane that just (re)started
@@ -227,10 +250,17 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 	}
 	a.mu.Lock()
 	a.conf = conf
+	a.tierRefresh = false
 	a.desired = table
 	a.desiredL4 = l4
 	a.plan = plan
 	a.mu.Unlock()
+	if structural {
+		a.removeStaleModSecurityConfs(modsecConf)
+	}
+	if t := plan.Tier; t != nil {
+		pruneTierFiles(filepath.Dir(t.CertPath), t.CertPath, t.KeyPath, t.CAPath)
+	}
 	a.removeStaleTicketKeyFiles(plan)
 	a.removeStaleOriginTLSFiles(plan)
 	a.removeStaleExtensions(plan, previousPlan)
@@ -245,6 +275,40 @@ func (a *Agent) applyPlan(ctx context.Context, plan *configir.Plan) (resultErr e
 	if len(plan.ChallengeKeys) > 0 && noPool {
 		a.triggerCaptchas()
 	}
+	return nil
+}
+
+// All reload state is serialized with activationMu. Retry by fetching the
+// latest revision, so queued changes collapse into one structural update.
+func (a *Agent) scheduleReloadRetry() {
+	if a.reloadTimer != nil {
+		a.reloadTimer.Stop()
+	}
+	a.reloadTimer = time.AfterFunc(time.Until(a.reloadAfter), a.triggerSync)
+}
+
+func (a *Agent) reloadConfirmed() {
+	if a.reloadTimer != nil {
+		a.reloadTimer.Stop()
+	}
+	a.reloadBackoff = 0
+	a.reloadAfter = time.Now().Add(a.cfg.ReloadMinInterval)
+}
+
+func (a *Agent) reload(ctx context.Context, conf []byte) error {
+	err := a.engine.Reload(ctx)
+	if err == nil {
+		err = a.waitForConf(ctx, render.ConfID(conf))
+	}
+	if err != nil {
+		const limit = 5 * time.Minute
+		initial := 4 * min(a.cfg.ReloadTimeout, limit/4)
+		a.reloadBackoff = max(a.cfg.ReloadMinInterval, initial, min(limit, 2*a.reloadBackoff))
+		a.reloadAfter = time.Now().Add(a.reloadBackoff)
+		a.scheduleReloadRetry()
+		return fmt.Errorf("%w (reload backoff %s)", err, a.reloadBackoff)
+	}
+	a.reloadConfirmed()
 	return nil
 }
 
@@ -276,6 +340,31 @@ func (a *Agent) waitForConf(ctx context.Context, want string) error {
 			return ctx.Err()
 		}
 	}
+}
+
+// A late HUP may have changed listeners even while the console is offline
+// or the next revision fails validation. Only compensate an observed
+// mismatch after the cooldown, never a missing status response.
+func (a *Agent) reconcileReload(ctx context.Context, desired *dataplane.SiteTable, live string) bool {
+	if !a.activationMu.TryLock() {
+		return false
+	}
+	defer a.activationMu.Unlock()
+	if a.desired != desired {
+		return false
+	}
+	if a.reloadBackoff == 0 || live == render.ConfID(a.conf) {
+		return true
+	}
+	a.setDataPlaneHealthy(false)
+	if live != "" && !time.Now().Before(a.reloadAfter) {
+		if err := writeIfChanged(a.cfg.ConfPath, a.conf, 0o644); err != nil {
+			a.log.Error("cannot restore nginx.conf", "err", err)
+		} else if err := a.reload(ctx, a.conf); err != nil {
+			a.log.Warn("cannot restore nginx after a late reload", "err", err)
+		}
+	}
+	return false
 }
 
 // push installs table in the data plane (serialized).
@@ -473,6 +562,9 @@ func (a *Agent) reconcileDataPlane(ctx context.Context) bool {
 		a.log.Debug("data plane status unavailable", "err", err)
 		return false
 	}
+	if !a.reconcileReload(ctx, desired, st.ConfID) {
+		return false
+	}
 	a.setDataPlaneHealthy(true)
 	a.maybePrunePurge(time.Now())
 	purgeOK := true
@@ -591,6 +683,12 @@ func (a *Agent) consider(ctx context.Context, cfg *nodev1.NodeConfig) {
 	applied := a.appliedConfig()
 	sameCluster := applied != nil && a.baseRevision() != 0
 	if sameCluster && cfg.GetRevision() == applied.GetRevision() && cfg.GetContentHash() == applied.GetContentHash() {
+		a.mu.Lock()
+		refresh := a.tierRefresh
+		a.mu.Unlock()
+		if refresh {
+			a.reapplyAfterRenewal(ctx)
+		}
 		return // up to date
 	}
 	if sameCluster && cfg.GetRevision() < applied.GetRevision() {
@@ -668,6 +766,9 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 		a.log.Warn("configuration warning", "revision", cfg.GetRevision(), "warning", w)
 	}
 	if err := a.applyPlan(ctx, plan); err != nil {
+		if errors.Is(err, errReloadDeferred) {
+			return
+		}
 		a.fail(cfg, key, err)
 		return
 	}
@@ -676,7 +777,9 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 			previousPlan = configir.Bootstrap(a.cfg.DefaultPort)
 		}
 		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ReloadTimeout+a.cfg.PushTimeout+5*time.Second)
-		restoreErr := a.applyPlan(recovery, previousPlan)
+		a.activationMu.Lock()
+		restoreErr := a.applyPlanLocked(recovery, previousPlan, true)
+		a.activationMu.Unlock()
 		cancel()
 		if previousConfig != nil {
 			restoreErr = errors.Join(restoreErr, a.lkg.Save(previousConfig))

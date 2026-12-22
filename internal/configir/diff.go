@@ -16,11 +16,7 @@ var ErrBaseMismatch = errors.New("diff base revision mismatch")
 // ApplyDiff transforms base (the locally applied config) into the target
 // revision described by d:
 //
-//   - listeners, cache zones, certificates, the origin allow list, the
-//     platform protection, the challenge keys, the platform error pages,
-//     the offline hosts, the layer-4 applications, the client address
-//     setting, the unknown host handling and the session ticket keys are
-//     replaced wholesale;
+//   - all fields except sites are replaced wholesale;
 //   - sites listed in removed_site_ids are dropped;
 //   - upserted sites replace sites with the same id or are added;
 //   - the result is canonicalized and its content hash must equal
@@ -63,6 +59,9 @@ func ApplyDiff(base *nodev1.NodeConfig, d *nodev1.NodeConfigDiff) (*nodev1.NodeC
 		SessionTicketKeys:  cloneAll(d.GetSessionTicketKeys()),
 		// Always sent in full (proto v1.3.0).
 		OriginClientCertificates: cloneAll(d.GetOriginClientCertificates()),
+		TieredCache:              proto.CloneOf(d.GetTieredCache()),
+		Extensions:               cloneAll(d.GetExtensions()),
+		ExtensionsDisabled:       d.GetExtensionsDisabled(),
 	}
 	if ca := d.GetOriginCa(); ca != nil {
 		out.OriginCa = proto.CloneOf(ca)
@@ -144,6 +143,9 @@ func Diff(base, target *nodev1.NodeConfig) *nodev1.NodeConfigDiff {
 		L4Apps:                   cloneAll(target.GetL4Apps()),
 		SessionTicketKeys:        cloneAll(target.GetSessionTicketKeys()),
 		OriginClientCertificates: cloneAll(target.GetOriginClientCertificates()),
+		TieredCache:              proto.CloneOf(target.GetTieredCache()),
+		Extensions:               cloneAll(target.GetExtensions()),
+		ExtensionsDisabled:       target.GetExtensionsDisabled(),
 	}
 	if ca := target.GetOriginCa(); ca != nil {
 		d.OriginCa = proto.CloneOf(ca)

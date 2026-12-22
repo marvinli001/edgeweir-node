@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
 )
@@ -114,6 +115,64 @@ func TestApplyDiffNoop(t *testing.T) {
 	}
 	if !proto.Equal(got, base) {
 		t.Fatal("no-op diff changed the config")
+	}
+}
+
+func TestDiffTierAndExtensions(t *testing.T) {
+	base := withHash(t, &nodev1.NodeConfig{Revision: 1})
+	for _, target := range []*nodev1.NodeConfig{
+		{Revision: 2, TieredCache: &nodev1.TieredCache{Port: 8444},
+			Extensions: []*nodev1.Extension{{Id: "demo", Version: "1.0.0"}}, ExtensionsDisabled: true},
+		{Revision: 3, TieredCache: &nodev1.TieredCache{Port: 9444},
+			Extensions: []*nodev1.Extension{{Id: "demo", Version: "1.1.0"}}},
+		{Revision: 4},
+	} {
+		withHash(t, target)
+		d := Diff(base, target)
+		got, err := ApplyDiff(base, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(got, target) || VerifyHash(got) != nil {
+			t.Fatalf("revision %d: got %v, want %v", target.Revision, got, target)
+		}
+		if d.TieredCache != nil {
+			d.TieredCache.Port++
+			d.Extensions[0].Version = "changed"
+			if VerifyHash(got) != nil || VerifyHash(target) != nil {
+				t.Fatal("diff aliases the target or the applied configuration")
+			}
+		}
+		base = target
+	}
+}
+
+// Exercise every field of the generated contract, including future additions.
+func TestDiffAllConfigFields(t *testing.T) {
+	target := &nodev1.NodeConfig{Revision: 2, ClusterId: "cluster"}
+	m := target.ProtoReflect()
+	fields := m.Descriptor().Fields()
+	for i := 0; i < fields.Len(); i++ {
+		f := fields.Get(i)
+		switch {
+		case f.Name() == "revision" || f.Name() == "content_hash" || f.Name() == "cluster_id":
+		case f.IsList() && f.Kind() == protoreflect.StringKind:
+			m.Mutable(f).List().Append(protoreflect.ValueOfString("value"))
+		case f.IsList() && f.Kind() == protoreflect.MessageKind:
+			m.Mutable(f).List().AppendMutable()
+		case f.Kind() == protoreflect.MessageKind:
+			m.Mutable(f)
+		case f.Kind() == protoreflect.BoolKind:
+			m.Set(f, protoreflect.ValueOfBool(true))
+		default:
+			t.Fatalf("add test data for %s", f.Name())
+		}
+	}
+	base := &nodev1.NodeConfig{Revision: 1}
+	withHash(t, target)
+	got, err := ApplyDiff(base, Diff(base, target))
+	if err != nil || !proto.Equal(got, target) {
+		t.Fatalf("incomplete diff: %v, got %v, want %v", err, got, target)
 	}
 }
 

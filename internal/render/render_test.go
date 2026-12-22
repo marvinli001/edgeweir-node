@@ -112,7 +112,7 @@ func TestRenderFullGolden(t *testing.T) {
 	golden(t, "full.conf.golden", got)
 }
 
-// Package-installed nodes have no GeoIP database: the agent serves no
+// When the node has no GeoIP database, the agent serves no
 // GeoIP socket, so nginx.conf must not name one (a worker connecting to a
 // missing socket logs a [crit] line on every soft lookup).
 func TestRenderGeoIPSocketOnlyWhenServed(t *testing.T) {

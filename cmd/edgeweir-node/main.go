@@ -517,9 +517,43 @@ func systemCABundle() string {
 	return ""
 }
 
+type resourceSettings struct {
+	profile                     string
+	workers                     string
+	shutdown, reload, interval  time.Duration
+	imageWorkers, imageMemoryMB int
+	mdWorkers, mdMemoryMB       int
+}
+
+func resourceFlags(fs *flag.FlagSet, memory uint64) *resourceSettings {
+	r := &resourceSettings{
+		profile: "standard", workers: "auto", shutdown: 2 * time.Minute,
+		reload: 15 * time.Second, interval: 2 * time.Second,
+		imageWorkers: imageconv.DefaultWorkers(), imageMemoryMB: int(imageconv.DefaultMemory >> 20),
+		mdWorkers: mdconv.DefaultWorkers(), mdMemoryMB: int(mdconv.DefaultMemory >> 20),
+	}
+	if memory > 0 && memory < 1<<30 {
+		r.profile, r.workers = "low-memory", "1"
+		r.shutdown, r.reload, r.interval = 30*time.Second, time.Minute, 30*time.Second
+		r.imageWorkers, r.imageMemoryMB = 1, 96
+		r.mdWorkers, r.mdMemoryMB = 1, 64
+	}
+	// Register the host defaults before parsing so CLI and environment overrides win.
+	fs.StringVar(&r.workers, "worker-processes", r.workers, "nginx worker_processes")
+	fs.DurationVar(&r.shutdown, "stream-shutdown-timeout", r.shutdown, "close the connections a reload's old workers still serve after this long (worker_shutdown_timeout; 0: they serve them until they end)")
+	fs.IntVar(&r.imageWorkers, "image-workers", r.imageWorkers, "concurrent WebP / AVIF conversions, each a child process on one CPU (0 turns conversion off: sites that convert cannot be served by this node)")
+	fs.IntVar(&r.imageMemoryMB, "image-memory-mb", r.imageMemoryMB, "memory the running WebP / AVIF conversions may use together, in MiB (each conversion's need is estimated from its pixels; larger images keep their original)")
+	fs.IntVar(&r.mdWorkers, "markdown-workers", r.mdWorkers, "concurrent HTML to Markdown conversions (Markdown for Agents), each a child process on one CPU (0 turns conversion off: sites that convert cannot be served by this node)")
+	fs.IntVar(&r.mdMemoryMB, "markdown-memory-mb", r.mdMemoryMB, "memory the running Markdown conversions may use together, in MiB (each conversion's need is estimated from the HTML's size; larger documents stay HTML)")
+	fs.DurationVar(&r.reload, "reload-timeout", r.reload, "how long to wait for workers to confirm a new nginx.conf")
+	return r
+}
+
 func cmdRun(args []string, stderr io.Writer) int { return cmdRunMode(args, stderr, false) }
 func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 	fs := newFlagSet("run", stderr)
+	memory := hostinfo.EffectiveMemory()
+	resources := resourceFlags(fs, memory)
 	listenIPv6, resolverIPv6 := tristate("auto"), tristate("auto")
 	var (
 		stateDir      = fs.String("state-dir", defaultStateDir, "state directory (identity, last-known-good config)")
@@ -539,7 +573,6 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		resolvConf    = fs.String("resolv-conf", "/etc/resolv.conf", "resolv.conf to take nginx resolvers from")
 		resolvers     = fs.String("resolver", "", "comma-separated nginx resolver addresses (overrides --resolv-conf)")
 		defaultPort   = fs.Uint("default-port", 80, "HTTP port served before any configuration exists")
-		workers       = fs.String("worker-processes", "auto", "nginx worker_processes")
 		cosignBin     = fs.String("cosign-bin", "cosign", "local signature verifier (supervise mode)")
 		upgradeSource = fs.String("upgrade-source", upgrade.DefaultSource, "locally trusted release base URL (supervise mode)")
 		upgradeKey    = fs.String("upgrade-public-key", "", "operator-provided local release public key; default GitHub OIDC identity")
@@ -563,7 +596,6 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		tagDictMB     = fs.Int("tag-dict-mb", render.DefaultTagDictMB, "size of the Cache-Tag index (lua_shared_dict edgeweir_tags: tags and key epoch of cached objects, for purges by tag) in MiB")
 		rateDictKB    = fs.Int("rate-limit-dict-kb", render.DefaultRateLimitDictKB, "size of each published site's rate-limit counter store (lua_shared_dict edgeweir_rate_<hex site id>) in KiB")
 		l4DictMB      = fs.Int("l4-dict-mb", render.DefaultL4DictMB, "size of the layer-4 table store (lua_shared_dict edgeweir_l4: the current and the previous table of layer-4 applications with their IP lists) in MiB")
-		shutdownAfter = fs.Duration("stream-shutdown-timeout", 0, "close the connections a reload's old workers still serve after this long (worker_shutdown_timeout; 0: they serve them until they end)")
 		kernelBans    = fs.String("kernel-bans", "auto", "also drop platform bans in the kernel with nftables: auto (when nft works; needs CAP_NET_ADMIN) or off")
 		nftBin        = fs.String("nft-bin", "nft", "nftables binary for kernel bans")
 		modsecModule  = fs.String("modsecurity-module", "auto", "ModSecurity-nginx dynamic module for sites that run the OWASP CRS: auto (the edgeweir-openresty-modsecurity package next to --nginx-bin), a path, or off")
@@ -573,11 +605,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		sidecarMode   = fs.String("sidecar-mode", "auto", "extension sidecars: auto (run them when the agent runs as root with --sidecar-user), user (the same, required) or off (never run one)")
 		sidecarUser   = fs.String("sidecar-user", "", "unprivileged user of its own that extension sidecars run as (needs the agent to run as root)")
 		sidecarDir    = fs.String("sidecar-dir", "", "directory of the sidecars' package copies, state and data (default: the state directory + \"-sidecar\")")
-		imageWorkers  = fs.Int("image-workers", imageconv.DefaultWorkers(), "concurrent WebP / AVIF conversions, each a child process on one CPU (0 turns conversion off: sites that convert cannot be served by this node)")
-		imageMemoryMB = fs.Int("image-memory-mb", int(imageconv.DefaultMemory>>20), "memory the running WebP / AVIF conversions may use together, in MiB (each conversion's need is estimated from its pixels; larger images keep their original)")
 		imageTimeout  = fs.Duration("image-timeout", imageconv.DefaultTimeout, "longest WebP / AVIF conversion (the child is killed and the original kept)")
-		mdWorkers     = fs.Int("markdown-workers", mdconv.DefaultWorkers(), "concurrent HTML to Markdown conversions (Markdown for Agents), each a child process on one CPU (0 turns conversion off: sites that convert cannot be served by this node)")
-		mdMemoryMB    = fs.Int("markdown-memory-mb", int(mdconv.DefaultMemory>>20), "memory the running Markdown conversions may use together, in MiB (each conversion's need is estimated from the HTML's size; larger documents stay HTML)")
 		mdTimeout     = fs.Duration("markdown-timeout", mdconv.DefaultTimeout, "longest Markdown conversion (the child is killed and the HTML kept)")
 		debugBuffer   = fs.Int("debug-log-buffer", nodelog.DefaultDebugCapacity, "recent log entries of every level kept in memory (at most 4 MiB) for the console to pull from the node's logs; 0 turns it off")
 		verifyURLs    = fs.String("challenge-verify-endpoints", "", "replace CAPTCHA providers' verification URLs, comma-separated kind=URL (turnstile, recaptcha, recaptcha_enterprise, tencent, aliyun, geetest); for tests against a mock provider only")
@@ -646,11 +674,15 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		fmt.Fprintln(stderr, "run: --purge-tags-per-site must be at least 1")
 		return 2
 	}
-	if *imageWorkers < 0 || *imageWorkers > 64 || *imageMemoryMB < 64 || *imageMemoryMB > 1<<20 || *imageTimeout < time.Second || *imageTimeout > 5*time.Minute {
+	if resources.reload <= 0 {
+		fmt.Fprintln(stderr, "run: --reload-timeout must be positive")
+		return 2
+	}
+	if resources.imageWorkers < 0 || resources.imageWorkers > 64 || resources.imageMemoryMB < 64 || resources.imageMemoryMB > 1<<20 || *imageTimeout < time.Second || *imageTimeout > 5*time.Minute {
 		fmt.Fprintln(stderr, "run: --image-workers must be 0-64, --image-memory-mb 64-1048576 and --image-timeout 1s-5m")
 		return 2
 	}
-	if *mdWorkers < 0 || *mdWorkers > 64 || *mdMemoryMB < 64 || *mdMemoryMB > 1<<20 || *mdTimeout < time.Second || *mdTimeout > 5*time.Minute {
+	if resources.mdWorkers < 0 || resources.mdWorkers > 64 || resources.mdMemoryMB < 64 || resources.mdMemoryMB > 1<<20 || *mdTimeout < time.Second || *mdTimeout > 5*time.Minute {
 		fmt.Fprintln(stderr, "run: --markdown-workers must be 0-64, --markdown-memory-mb 64-1048576 and --markdown-timeout 1s-5m")
 		return 2
 	}
@@ -741,7 +773,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		ResolverIPv6:       resolverIPv6.resolve(hostinfo.HasGlobalIPv6),
 		ListenIPv6:         listenIPv6.resolve(hostinfo.CanListenIPv6),
 		User:               *nginxUser,
-		WorkerProcesses:    *workers,
+		WorkerProcesses:    resources.workers,
 		WorkerRlimitNofile: nofile,
 		WorkerConnections:  workerConnections,
 		CPUs:               hostinfo.OnlineCPUs(),
@@ -755,9 +787,8 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		TagDictMB:          *tagDictMB,
 		RateLimitDictKB:    *rateDictKB,
 		L4DictMB:           *l4DictMB,
-		// Reloads keep old workers serving their connections (layer-4
-		// sessions, WebSockets) until they end unless this is set.
-		WorkerShutdownTimeout: *shutdownAfter,
+
+		WorkerShutdownTimeout: resources.shutdown,
 	}
 	switch *modsecModule {
 	case "off":
@@ -837,6 +868,11 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 			"run the agent as a dedicated unprivileged user instead (see packaging/systemd)")
 	}
 
+	log.Info("node resource settings", "profile", resources.profile, "effective_memory_bytes", memory,
+		"worker_processes", params.WorkerProcesses, "worker_shutdown_timeout", resources.shutdown,
+		"reload_timeout", resources.reload, "min_reload_interval", resources.interval,
+		"image_workers", resources.imageWorkers, "image_memory_mb", resources.imageMemoryMB,
+		"markdown_workers", resources.mdWorkers, "markdown_memory_mb", resources.mdMemoryMB)
 	log.Info("starting edgeweir-node", "version", version.Version, "commit", version.Commit,
 		"state_dir", state, "manage_nginx", *manage, "nginx_bin", *nginxBin, "nginx_prefix", prefix,
 		"control_socket", params.ControlSocket, "resolvers", strings.Join(rs, " "),
@@ -878,6 +914,8 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		DiagSocket:          diagPath,
 		ConfPath:            conf,
 		Render:              params,
+		ReloadTimeout:       resources.reload,
+		ReloadMinInterval:   resources.interval,
 		DefaultPort:         uint32(*defaultPort),
 		PurgeMarkersPerSite: *purgePerSite,
 		PurgeTagsPerSite:    *purgeTags,
@@ -887,8 +925,8 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		GeoIP:               geoip.Paths{IPinfo: ipinfoPath, IPinfoOptional: ipinfoOptional, City: *geoCity, ASN: *geoASN},
 		BanCapacity:         *banCapacity,
 		Kernel:              kernel,
-		Image:               agent.ImageOptions{Workers: *imageWorkers, Memory: int64(*imageMemoryMB) << 20, Timeout: *imageTimeout},
-		Markdown:            agent.MarkdownOptions{Workers: *mdWorkers, Memory: int64(*mdMemoryMB) << 20, Timeout: *mdTimeout},
+		Image:               agent.ImageOptions{Workers: resources.imageWorkers, Memory: int64(resources.imageMemoryMB) << 20, Timeout: *imageTimeout},
+		Markdown:            agent.MarkdownOptions{Workers: resources.mdWorkers, Memory: int64(resources.mdMemoryMB) << 20, Timeout: *mdTimeout},
 		ChallengeVerify:     &challengeverify.Verifier{Endpoints: endpoints},
 		Extensions: agent.ExtensionsConfig{
 			Disabled: *noExtensions, KeysFile: *extensionKeys,
@@ -921,7 +959,7 @@ func engineConfig(bin, prefix, conf string, params render.Params, log *slog.Logg
 		Prefix:       prefix,
 		Conf:         conf,
 		Managed:      true,
-		StaleSockets: append([]string{params.ControlSocket, params.EdgeSocket, params.EdgeTLSSocket, params.L4Socket, params.SidecarFallthroughSocket()}, params.OriginLayerSockets()...),
+		StaleSockets: append([]string{params.ControlSocket, params.EdgeSocket, params.EdgeTLSSocket, params.L4Socket, params.TierSocket, params.SidecarFallthroughSocket()}, params.OriginLayerSockets()...),
 		// The origin sockets nginx serves for extension sidecars.
 		StaleSocketGlobs: []string{filepath.Join(params.WithDefaults().ExtensionSocketDir, "*", "origin.sock")},
 		Logger:           log,

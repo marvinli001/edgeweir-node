@@ -74,8 +74,11 @@ func TestTierServers(t *testing.T) {
 			t.Errorf("upper tier lacks %q", s)
 		}
 	}
-	if strings.Contains(upper, "upstream edgeweir_tier_balancer") {
-		t.Error("an upper tier only has no tier layer")
+	if upper != render(tierPlan(true, true)) || lower != render(tierPlan(false, false)) {
+		t.Error("changing only the outbound route changed nginx.conf")
+	}
+	if !strings.Contains(upper, "listen unix:"+params().WithDefaults().TierSocket+";") {
+		t.Error("the private tier socket disappeared on an upper tier")
 	}
 	// The public listeners keep their own client-side settings.
 	if !strings.Contains(upper, "add_header X-Cache $edgeweir_x_cache always;") || !strings.Contains(upper, "proxy_set_header X-Real-IP $remote_addr;") {

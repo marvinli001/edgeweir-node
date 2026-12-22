@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Checks the release artifacts in dist/ (goreleaser release --snapshot --clean,
 # or a release): every deb, rpm and tar.gz carries the binary, the Lua
-# modules, LICENSE and the repository's NOTICE; every binary was built with the
+# modules, LICENSE, repository NOTICE and the staged GeoIP pair (if any).
+# Every binary was built with the
 # release tags (nodynamic, wasm2go) and links neither purego nor wazero, and
 # NOTICE lists every module it links. Needs libarchive tar (macOS tar or
 # libarchive-tools on Linux), ar, and Go for `go version -m`.
@@ -56,18 +57,31 @@ for pkg in "${debs[@]}" "${rpms[@]}" "${tars[@]}"; do
     notice="$root/NOTICE"
     license="$root/LICENSE"
     lua="$root/lua/edgeweir/imageconv.lua"
+    geoip="$root/geoip"
     ;;
   *)
     bin="$dir/usr/bin/edgeweir-node"
     notice="$dir/usr/share/doc/edgeweir-node/NOTICE"
     license="$dir/usr/share/doc/edgeweir-node/LICENSE"
     lua="$dir/usr/share/edgeweir-node/lua/edgeweir/imageconv.lua"
+    geoip="$dir/usr/share/edgeweir-node/geoip"
     ;;
   esac
   for f in "$bin" "$notice" "$license" "$lua"; do
     [ -f "$f" ] || fail "$(basename "$pkg") lacks ${f#"$dir"/}"
   done
   cmp -s "$notice" NOTICE || fail "$(basename "$pkg"): NOTICE differs from the repository's"
+  if [ -f out/geoip/ipinfo_lite.mmdb ] || [ -f out/geoip/NOTICE ]; then
+    for name in ipinfo_lite.mmdb NOTICE; do
+      [ -s "$geoip/$name" ] && cmp -s "out/geoip/$name" "$geoip/$name" ||
+        fail "$(basename "$pkg"): missing or incorrect geoip/$name"
+    done
+    grep -qF 'IP address data is powered by IPinfo' "$geoip/NOTICE" || fail "$pkg: missing IPinfo attribution"
+    grep -qF 'CC-BY-SA-4.0' "$geoip/NOTICE" || fail "$pkg: missing GeoIP license identifier"
+    grep -qF 'creativecommons.org/licenses/by-sa/4.0/' "$geoip/NOTICE" || fail "$pkg: missing CC BY-SA 4.0"
+  elif [ -e "$geoip/ipinfo_lite.mmdb" ] || [ -e "$geoip/NOTICE" ]; then
+    fail "$pkg: unexpected bundled GeoIP files"
+  fi
   check_binary "$bin" "$(basename "$pkg")"
   echo "ok   $(basename "$pkg"): $(wc -c <"$bin" | tr -d ' ') bytes, -tags=$TAGS, NOTICE, LICENSE, Lua modules"
 done

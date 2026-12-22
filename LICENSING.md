@@ -2,7 +2,7 @@
 
 适用日期：2026-09-26。`edgeweir-node` 与控制面 `edgeweir` 保持 **AGPL-3.0-only**，以 [LICENSE](LICENSE) 为准；第三方组件遵循各自许可证。本文不修改许可证，也不增加使用限制。唯一的附加许可是控制台仓库 [LICENSING.md](https://github.com/marvinli001/edgeweir/blob/master/LICENSING.md#节点扩展例外) 中的**节点扩展例外**（AGPL 第 7 条）：只通过公开格式 `edgeweir-node-extension-v1` 与 Lua API 和 Edgeweir 交互的节点扩展可以按任意条款分发，节点加载运行它们不使扩展受 AGPL 约束；对节点本身（包括扩展运行时 `lua/edgeweir/ext.lua`、`internal/extension`）的修改仍为 AGPL-3.0-only。`examples/extensions` 下的示例按 MIT-0 提供。共同产品边界见同一文件。
 
-发布镜像内置的 GeoIP 数据 `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb` 是 [IPinfo Lite](https://ipinfo.io/lite)，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 原样再分发，不属于 AGPL 代码。署名：IP address data is powered by [IPinfo](https://ipinfo.io)。
+发布镜像、deb、rpm 和 tar.gz 内置的 GeoIP 数据 `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb` 是 [IPinfo Lite](https://ipinfo.io/lite)，按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 原样再分发，不属于 AGPL 代码。署名：IP address data is powered by [IPinfo](https://ipinfo.io)。
 
 节点的 OpenResty（edgeweir-openresty 与 edgeweir-openresty-modsecurity 两个包，以及容器镜像里的同一份文件）由第三方开源组件构建，各组件按自己的许可证分发，均允许商业使用：OpenResty 及其模块、nginx（BSD）、LuaJIT、lua-cjson、Brotli、libxml2（MIT）、OpenSSL、ModSecurity、ModSecurity-nginx、OWASP CRS（Apache-2.0）、PCRE2（BSD-3-Clause WITH PCRE2-exception）、zlib（Zlib）、Zstandard（按 BSD-3-Clause）、YAJL（ISC）等。组件清单与许可证全文见 `/usr/share/doc/edgeweir-openresty/NOTICE`。
 
@@ -26,4 +26,4 @@ The node's OpenResty (the edgeweir-openresty and edgeweir-openresty-modsecurity 
 
 The third-party components compiled into the `edgeweir-node` program itself (Go modules, and libwebp, libavif, aom, dav1d and libyuv for image format conversion, all under BSD, MIT, ISC or Apache-2.0 licenses, with royalty-free patent grants for libwebp, aom and libyuv) permit commercial use as well; the list and the full license texts are in `/usr/share/doc/edgeweir-node/NOTICE` (`NOTICE` at the repository root).
 
-Release images bundle the [IPinfo Lite](https://ipinfo.io/lite) database unmodified under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); it is data, not AGPL code. IP address data is powered by [IPinfo](https://ipinfo.io).
+Release images, deb, rpm and tar.gz packages bundle the [IPinfo Lite](https://ipinfo.io/lite) database unmodified under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); it is data, not AGPL code. IP address data is powered by [IPinfo](https://ipinfo.io).

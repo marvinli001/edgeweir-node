@@ -24,7 +24,7 @@
 | 错误页 | 403 / 429 / 502 / 503 / 504 使用站点模板或内置页（中英文），可拦截源站错误；未知、停用站点的平台页；`X-Request-Id` |
 | 统计与日志 | 按站点与四层应用按分钟统计（持久化、按序号续传）、Top URL / IP，国家、运营商（ASN）、来源域名、浏览器 / 操作系统 / 设备、HTTP 与 TLS 版本、拦截原因与挑战的有界维度；采样访问日志（默认关闭，带 UA、Referer、协议、国家、回源与拦截原因，可选查询串、请求头与直连对端地址，被拦截的请求可不受采样率限制地记录）；`edgeweir-node accesslog` 在节点上实时查看请求 |
 | 探针与主机指标 | 区域探针 `edgeweir-node probe`（不带 OpenResty）与节点兼任探针：按控制台给出的目标做 TCP、HTTP、HTTPS 探测，上报延迟与丢包；边缘监听的健康端点 `/.edgeweir/health`；心跳携带 CPU、负载、内存、出口带宽与活动连接数 |
-| GeoIP | 本地 MMDB 查询；发布镜像内置 IPinfo Lite（国家、ASN） |
+| GeoIP | 本地 MMDB 查询；正式发布的镜像和安装包内置 IPinfo Lite（国家、ASN） |
 | 配置可靠性 | 校验后应用、激活失败回退、last-known-good（LKG）持久化；控制台不可达时按 LKG 服务 |
 | 签名升级 | `supervise` 监督进程、本机固定发布源与信任锚、节点组试运行、失败自动回滚 |
 
@@ -203,7 +203,7 @@ AWS EC2／Lightsail 的公网 IPv4 可能不在本机网卡上。节点识别 AW
 
 | 数据库 | 来源 | 参数 |
 | --- | --- | --- |
-| IPinfo Lite（国家、ASN） | 发布镜像内置 `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb`（构建时下载，同目录 `NOTICE` 记录下载时间与 sha256）；安装包与压缩包不内置 | `--geoip-ipinfo` |
+| IPinfo Lite（国家、ASN） | 镜像、deb 和 rpm 将数据库安装到 `/usr/share/edgeweir-node/geoip/ipinfo_lite.mmdb`（构建时下载，同目录 `NOTICE` 记录下载时间与 sha256）。手动安装 tar.gz 时，把 `geoip/` 内两个文件一并复制到该目录 | `--geoip-ipinfo` |
 | City（一级行政区） | 自行提供 | `--geoip-city` |
 | ASN | 自行提供 | `--geoip-asn` |
 
@@ -309,6 +309,8 @@ edgeweir-node version
 | `--state-dir` | `/var/lib/edgeweir-node`（`--probe`：`/var/lib/edgeweir-probe`） | 身份所在的状态目录 |
 | `--timeout` | `30s` | 检查的超时 |
 
+有效内存取物理内存与 cgroup v2 内存上限的较小值，不计 Swap。低于 1 GiB 时默认使用 1 个 nginx worker，图片和 Markdown 各 1 个转换进程，预算分别为 96 MiB 和 64 MiB。结构性重载最小间隔从 2 秒增至 30 秒。命令行参数优先于环境变量，两者均可覆盖对应默认值。
+
 | `run` 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--manage-nginx` | 关 | 以受监管子进程运行 OpenResty（容器与 systemd unit 开启） |
@@ -331,7 +333,7 @@ edgeweir-node version
 | `--listen-ipv6` | `auto` | 监听 IPv6：`auto`（本机可绑定 IPv6 时）、`on`、`off` |
 | `--default-port` | `80` | 收到配置前的 HTTP 端口 |
 | `--worker-processes` | `auto` | nginx `worker_processes` |
-| `--geoip-ipinfo` | `auto` | IPinfo Lite MMDB：`auto`（镜像内置时使用）、`off`、文件路径 |
+| `--geoip-ipinfo` | `auto` | IPinfo Lite MMDB：`auto`（存在内置库时使用）、`off`、文件路径 |
 | `--geoip-city` | 空 | City MMDB 路径 |
 | `--geoip-asn` | 空 | ASN MMDB 路径 |
 | `--cosign-bin` | `cosign` | supervise 模式的签名验证程序 |
@@ -354,7 +356,8 @@ edgeweir-node version
 | `--tag-dict-mb` | `64` | Cache-Tag 索引（`lua_shared_dict edgeweir_tags`：缓存对象的标签与键时间，按标签清缓存用），MiB |
 | `--rate-limit-dict-kb` | `256` | 每个已发布站点的限速计数存储（`lua_shared_dict edgeweir_rate_<站点 id 十六进制>`），KiB，64–65536；满时新计数放行 |
 | `--l4-dict-mb` | `32` | 四层应用表存储（`lua_shared_dict edgeweir_l4`：当前与上一版四层应用表，含所用 IP 名单），MiB |
-| `--stream-shutdown-timeout` | `0` | reload 后旧 worker 仍在服务的连接（四层长连接、WebSocket 等）在这段时间后关闭（`worker_shutdown_timeout`）；`0` 表示一直服务到连接结束 |
+| `--stream-shutdown-timeout` | `2m` | 重载后旧 worker 到时关闭剩余连接，包括 SSE、WebSocket 与四层连接。内存低于 1 GiB 时默认 `30s`，显式 `0` 不限时。 |
+| `--reload-timeout` | `15s` | 等待 worker 确认新配置的时限。内存低于 1 GiB 时默认 `60s`。超时后跨 revision 退避。 |
 | `--kernel-bans` | `auto` | 平台封禁写入 nftables：`auto`（`nft` 可用且有 `CAP_NET_ADMIN` 时）、`off` |
 | `--nft-bin` | `nft` | nftables 可执行文件 |
 | `--modsecurity-module` | `auto` | ModSecurity-nginx 动态模块：`auto`（`--nginx-bin` 所属 edgeweir-openresty 的 `modules/` 目录）、文件路径、`off`；只在有站点启用 OWASP CRS 时加载 |
@@ -386,7 +389,7 @@ edgeweir-node version
 | `/run/edgeweir-node/{edge,origin,origin-noverify}.sock`、`origin[-noverify]-{h2,grpc}.sock` | 本地边缘监听与内部回源层 |
 | `/run/edgeweir-node/l4.sock` | stream 子系统的控制中继（有四层应用时） |
 | `/usr/share/edgeweir-node/lua` | Lua 模块 |
-| `/usr/share/edgeweir-node/geoip` | IPinfo Lite 数据库与 `NOTICE`（容器镜像） |
+| `/usr/share/edgeweir-node/geoip` | IPinfo Lite 数据库与 `NOTICE` |
 | `/usr/lib/edgeweir-openresty` | OpenResty（`nginx/sbin/nginx`），ModSecurity 模块在 `modules/` |
 | `/usr/share/edgeweir-openresty/crs` | OWASP CRS |
 | `:80` | 收到配置前的 HTTP 监听；此后以配置为准 |
@@ -404,7 +407,7 @@ make docker        # 镜像（含 edgeweir-openresty 的构建）；设置 IPINF
 make openresty-packages ARCH=arm64   # edgeweir-openresty 的 deb / rpm 与 SBOM，输出至 out/openresty/
 make e2e           # 容器冒烟测试：模拟控制台 + 节点 + whoami 源站
 make proto-check   # 从 proto tag 重新生成并检查漂移
-make snapshot      # goreleaser 本地快照（不签名）
+make snapshot      # 不签名的快照，设置 IPINFO_TOKEN 时内置 IPinfo Lite
 make package-check # 检查 dist/ 中的包：构建标签、NOTICE、LICENSE、Lua 模块
 make notice        # 修改 go.mod 后重新生成 NOTICE
 ```
@@ -419,7 +422,7 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 
 ## 验证发布物
 
-发布物由 GitHub Actions 从 tag 构建，可复现（`-trimpath`，时间戳取提交时间）；容器镜像内的 IPinfo Lite 以 `NOTICE` 中的 sha256 标识。edgeweir-openresty 的包从 `packaging/openresty/sources.lock` 固定的源码构建：每个源码校验 SHA-256，上游有签名的另按固定公钥校验 PGP 签名，同一输入的构建结果逐字节相同。`checksums.txt` 覆盖全部压缩包、安装包（含 edgeweir-openresty）与 SBOM，经 cosign keyless 签名；每个发布物附 SLSA 构建来源证明。
+发布物由 GitHub Actions 从 tag 构建，可复现（`-trimpath`，时间戳取提交时间）；各发布物内的 IPinfo Lite 以 `NOTICE` 中的 sha256 标识。edgeweir-openresty 的包从 `packaging/openresty/sources.lock` 固定的源码构建：每个源码校验 SHA-256，上游有签名的另按固定公钥校验 PGP 签名，同一输入的构建结果逐字节相同。`checksums.txt` 覆盖全部压缩包、安装包（含 edgeweir-openresty）与 SBOM，经 cosign keyless 签名；每个发布物附 SLSA 构建来源证明。
 
 ```sh
 cosign verify-blob \

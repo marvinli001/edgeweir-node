@@ -175,6 +175,8 @@ release-check: ## Validate the goreleaser configuration
 
 .PHONY: snapshot
 snapshot: ## Build release artifacts locally without publishing (unsigned)
+	rm -f out/geoip/ipinfo_lite.mmdb out/geoip/NOTICE
+	@if [ -n "$$IPINFO_TOKEN" ]; then scripts/fetch-ipinfo.sh --require out/geoip && go run ./internal/geoip/check out/geoip/ipinfo_lite.mmdb; fi
 	goreleaser release --snapshot --clean
 
 .PHONY: clean

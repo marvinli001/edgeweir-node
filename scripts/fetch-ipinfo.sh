@@ -54,7 +54,7 @@ cat > "$dir/NOTICE" <<EOF
 IP address data is powered by IPinfo (https://ipinfo.io).
 
 ipinfo_lite.mmdb is the IPinfo Lite database, licensed under the Creative
-Commons Attribution-ShareAlike 4.0 International License
+Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA-4.0)
 (https://creativecommons.org/licenses/by-sa/4.0/). It is redistributed
 unmodified.
 

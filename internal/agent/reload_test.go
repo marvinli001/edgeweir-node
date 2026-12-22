@@ -9,7 +9,47 @@ import (
 
 	"github.com/marvinli001/edgeweir-node/internal/agent"
 	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
+	"github.com/marvinli001/edgeweir-node/internal/render"
+	"github.com/marvinli001/edgeweir-node/internal/testutil/fakeconsole"
 )
+
+func TestTierRouteDiffIsHot(t *testing.T) {
+	config := func(lower bool) *nodev1.NodeConfig {
+		s := demoSite("site-a", "site-a.test")
+		s.TierPlanId = "regional"
+		c := baseConfig(s)
+		plan := &nodev1.TierPlan{Id: "regional"}
+		if lower {
+			plan.Hops = []*nodev1.TierHop{{NodeId: "node-route", UpperNodeIds: []string{"upper"}}}
+		}
+		c.TieredCache = &nodev1.TieredCache{
+			Port: 8444, Nodes: []*nodev1.TierNode{{Id: "node-route"}, {Id: "upper", Address: "10.0.0.1"}},
+			Plans: []*nodev1.TierPlan{plan},
+		}
+		c.ExtensionsDisabled = lower
+		return c
+	}
+	e := startEnrolledConfig(t, "route", nil, config(false))
+	_, before, conf := e.eng.counts()
+	if !strings.Contains(conf, "/tier.sock;") || strings.Contains(conf, "listen 8444 ssl;") {
+		t.Fatal("expected only the private tier socket")
+	}
+	for _, lower := range []bool{true, false} {
+		rev := e.console.Publish(config(lower))
+		eventually(t, "tier route applied", statusWith(e.console, rev, nodev1.ApplyState_APPLY_STATE_APPLIED))
+		if _, after, _ := e.eng.counts(); after != before || (len(e.dp.Table().Sites[0].Tier) > 0) != lower {
+			t.Fatalf("route lower=%v: reloads %d -> %d, peers %v", lower, before, after, e.dp.Table().Sites[0].Tier)
+		}
+		calls := e.console.GetConfigCalls()
+		if !hasCall(calls, func(c fakeconsole.GetConfigCall) bool {
+			return c.Revision == rev && !c.Snapshot && c.Request.GetBaseRevision() == rev-1
+		}) || hasCall(calls, func(c fakeconsole.GetConfigCall) bool {
+			return c.Revision == rev && c.Snapshot && c.Request.GetBaseRevision() == 0
+		}) {
+			t.Fatalf("revision %d did not apply directly from the diff: %v", rev, calls)
+		}
+	}
+}
 
 func TestUnknownEnumKeepsLastKnownGood(t *testing.T) {
 	e := startEnrolled(t, "unknown-enum", nil, demoSite("site-a", "site-a.test"))
@@ -82,6 +122,7 @@ func TestAgentReportsFailedReload(t *testing.T) {
 	}
 	e.eng.mu.Lock()
 	e.eng.ignoreReloads = true
+	beforeReloads := e.eng.reloads
 	e.eng.mu.Unlock()
 
 	cfg2 := baseConfig(demoSite("site-a", "site-a.test"), demoSite("site-b", "site-b.test"))
@@ -98,6 +139,9 @@ func TestAgentReportsFailedReload(t *testing.T) {
 	if tb := e.dp.Table(); tb.Revision != e.rev || len(tb.Sites) != 1 {
 		t.Fatalf("data plane moved to the failed revision: %+v", tb)
 	}
+	if _, n, _ := e.eng.counts(); n != beforeReloads+1 {
+		t.Fatalf("timeout issued %d reloads", n-beforeReloads)
+	}
 
 	// nginx accepts reloads again: the next revision applies.
 	e.eng.mu.Lock()
@@ -109,6 +153,31 @@ func TestAgentReportsFailedReload(t *testing.T) {
 	eventually(t, "revision 3 applied", statusWith(e.console, rev3, nodev1.ApplyState_APPLY_STATE_APPLIED))
 	if conf, _ := os.ReadFile(e.cfg.ConfPath); !strings.Contains(string(conf), "listen 8081 default_server;") {
 		t.Fatal("new nginx.conf not installed")
+	}
+}
+
+func TestAgentAcceptsLateReloadWithoutAnotherHUP(t *testing.T) {
+	e := startEnrolled(t, "late", func(c *agent.Config) {
+		c.ReloadTimeout = 300 * time.Millisecond
+		c.ReloadMinInterval = 50 * time.Millisecond
+		c.PollInterval = 100 * time.Millisecond
+	}, demoSite("site-a", "site-a.test"))
+	e.eng.mu.Lock()
+	e.eng.ignoreReloads = true
+	e.eng.mu.Unlock()
+	_, before, _ := e.eng.counts()
+	next := baseConfig(demoSite("site-a", "site-a.test"))
+	next.Listeners = append(next.Listeners, &nodev1.Listener{Port: 8081, Protocol: nodev1.ListenerProtocol_LISTENER_PROTOCOL_HTTP})
+	rev := e.console.Publish(next)
+	eventually(t, "transient failure", statusWith(e.console, e.rev, nodev1.ApplyState_APPLY_STATE_FAILED))
+	_, _, candidate := e.eng.counts()
+	e.dp.LoadConf(render.ConfID([]byte(candidate)))
+	eventually(t, "same revision confirmed", statusWith(e.console, rev, nodev1.ApplyState_APPLY_STATE_APPLIED))
+	if _, n, _ := e.eng.counts(); n != before+1 {
+		t.Fatalf("late confirmation required %d reloads", n-before)
+	}
+	if file, err := os.ReadFile(e.cfg.ConfPath); err != nil || string(file) != candidate || e.dp.Table().Revision != rev {
+		t.Fatalf("file, workers and table did not converge: %v", err)
 	}
 }
 

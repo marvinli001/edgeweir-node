@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   # Both jobs publish; check the IPinfo token first so a missing secret stops
-  # the release before anything is published (release images bundle IPinfo Lite).
+  # the release before anything is published (images and packages bundle IPinfo Lite).
   preflight:
     name: release secrets
     runs-on: ubuntu-latest
@@ -23,7 +23,7 @@ jobs:
           IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
         run: |
           if [ -z "$IPINFO_TOKEN" ]; then
-            echo "::error::Set the IPINFO_TOKEN repository secret: release images bundle the IPinfo Lite database"
+            echo "::error::Set the IPINFO_TOKEN repository secret: releases bundle IPinfo Lite"
             exit 1
           fi
 
@@ -62,6 +62,12 @@ jobs:
       - uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
           syft-version: v1.52.0
+      - name: Download IPinfo Lite for both architectures
+        env:
+          IPINFO_TOKEN: ${{ secrets.IPINFO_TOKEN }}
+        run: scripts/fetch-ipinfo.sh --require out/geoip
+      - name: Verify IPinfo Lite before packaging
+        run: go run ./internal/geoip/check out/geoip/ipinfo_lite.mmdb
       - uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
         with:
           distribution: goreleaser
@@ -69,6 +75,11 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check packaged databases and notices
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          make package-check
       # SLSA v1 build provenance for every file listed in checksums.txt
       # (archives, deb/rpm packages, SBOMs); verify with
       # `gh attestation verify <file> --repo marvinli001/edgeweir-node`.

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/marvinli001/edgeweir-node/internal/agent"
 	"github.com/marvinli001/edgeweir-node/internal/dataplane"
 	"github.com/marvinli001/edgeweir-node/internal/enroll"
 	"github.com/marvinli001/edgeweir-node/internal/geoip"
@@ -15,8 +16,26 @@ import (
 	"github.com/marvinli001/edgeweir-node/internal/testutil/geofixture"
 )
 
-// Nodes installed from packages have no GeoIP database (only the node
-// image bundles IPinfo Lite). The agent then serves no GeoIP socket, and
+func TestAgentAnnouncesBundledIPinfo(t *testing.T) {
+	db, err := geofixture.WriteIPinfo(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := startEnrolled(t, "ipinfo", func(c *agent.Config) {
+		c.GeoIP = geoip.Paths{IPinfo: db, IPinfoOptional: true}
+	})
+	st := e.console.LastStatus()
+	for _, f := range []string{"geoip-country-v1", "geoip-city-v1", "geoip-asn-v1"} {
+		if !hasFeature(st, f) {
+			t.Errorf("missing %s", f)
+		}
+	}
+	if hasFeature(st, "geoip-subdivision-v1") {
+		t.Fatal("IPinfo Lite alone does not supply subdivisions")
+	}
+}
+
+// With no database the agent serves no GeoIP socket, and
 // nginx.conf must not name one: every soft lookup of a worker would try to
 // connect and log a [crit] line.
 func TestAgentNamesTheGeoIPSocketOnlyWhenItServesOne(t *testing.T) {

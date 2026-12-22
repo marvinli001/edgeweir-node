@@ -43,8 +43,7 @@ type Tier struct {
 	// Clients are the node ids allowed on the tier listener (the nodes whose
 	// hops name this node), sorted.
 	Clients []string
-	// Lower: some site of this node fetches through upper tiers, so nginx
-	// has the tier layer (unix socket) towards them.
+	// Lower: some site of this node currently fetches through upper tiers.
 	Lower bool
 	// LatencyTargets are what the agent measures for the console.
 	LatencyTargets []TierLatencyTarget
@@ -209,7 +208,8 @@ func buildTier(c *nodev1.NodeConfig, nodeID string, listenerPorts map[uint32]boo
 		t.Clients = append(t.Clients, id)
 	}
 	slices.Sort(t.Clients)
-	if !t.Listen && !t.Lower && len(t.LatencyTargets) == 0 {
+	// A participating node keeps its private tier socket even between routes.
+	if _, member := addresses[nodeID]; (!member || len(used) == 0) && len(t.LatencyTargets) == 0 {
 		return nil, peers, nil
 	}
 	return t, peers, nil

@@ -64,7 +64,7 @@ func (a *Agent) tierFeatures() []string {
 // its sites fetch from the origins.
 func (a *Agent) prepareTier(plan *configir.Plan) error {
 	t := plan.Tier
-	if t == nil || (!t.Lower && !t.Listen) {
+	if t == nil {
 		return nil
 	}
 	store := identity.Store{Dir: a.cfg.StateDir}
@@ -116,7 +116,6 @@ func (a *Agent) prepareTier(plan *configir.Plan) error {
 		}
 	}
 	t.CertPath, t.KeyPath, t.CAPath = certPath, keyPath, caPath
-	pruneTierFiles(dir, certPath, keyPath, caPath)
 	return nil
 }
 
@@ -147,13 +146,21 @@ func firstErr(errs ...error) error {
 // uses the node certificate, so that nginx serves and presents the renewed
 // one.
 func (a *Agent) reapplyAfterRenewal(ctx context.Context) {
-	a.mu.Lock()
+	a.activationMu.Lock()
+	defer a.activationMu.Unlock()
 	plan := a.plan
-	a.mu.Unlock()
 	if plan == nil || plan.Tier == nil {
 		return
 	}
-	if err := a.applyPlan(ctx, plan); err != nil {
+	// prepareTier updates paths and can disable the tier on missing keys.
+	next, tier := *plan, *plan.Tier
+	next.Tier = &tier
+	next.Sites = slices.Clone(plan.Sites)
+	next.Warnings = slices.Clone(plan.Warnings)
+	if err := a.applyPlanLocked(ctx, &next, false); err != nil {
+		a.mu.Lock()
+		a.tierRefresh = true
+		a.mu.Unlock()
 		a.log.Warn("cannot serve the renewed certificate to the tiered cache", "err", err)
 	}
 }
