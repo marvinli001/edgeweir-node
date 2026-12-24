@@ -51,6 +51,7 @@ type Options struct {
 	LuaDir       string
 	Version      string
 	RunArgs      []string
+	AutoIPinfo   bool
 	Log          *slog.Logger
 	Output       io.Writer
 	TrialTimeout time.Duration
@@ -430,15 +431,23 @@ func Run(ctx context.Context, opts Options) error {
 		}
 	}
 }
-func (s *Supervisor) startLocked(b Bundle) error {
+func (s *Supervisor) childCommand(b Bundle) *exec.Cmd {
 	bin, lua := s.opts.Executable, s.opts.LuaDir
+	args := append([]string{"run"}, s.opts.RunArgs...)
 	if b.Dir != "" {
 		bin = filepath.Join(b.Dir, "edgeweir-node")
 		lua = filepath.Join(b.Dir, "lua")
+		// Keep the database with the release so rollback also restores its data.
+		if db := filepath.Join(b.Dir, ipinfoFile); s.opts.AutoIPinfo && fsutil.Exists(db) {
+			args = append(args, "--geoip-ipinfo", db)
+		}
 	}
-	args := append([]string{"run"}, s.opts.RunArgs...)
 	args = append(args, "--lua-dir", lua)
-	cmd := exec.Command(bin, args...)
+	return exec.Command(bin, args...)
+}
+
+func (s *Supervisor) startLocked(b Bundle) error {
+	cmd := s.childCommand(b)
 	cmd.Env = append(os.Environ(), "EDGEWEIR_SUPERVISOR_SOCKET="+Socket(s.opts.Trust.StateDir))
 	cmd.Stdout = s.opts.Output
 	cmd.Stderr = s.opts.Output

@@ -207,7 +207,9 @@ AWS EC2 and Lightsail public IPv4 may not appear on a local interface. On detect
 | City (subdivisions) | Operator-provided | `--geoip-city` |
 | ASN | Operator-provided | `--geoip-asn` |
 
-Lookups are local: no runtime download, no client IPs sent to third parties. To update, pull a newer image or mount a newer copy and set `EDGEWEIR_GEOIP_IPINFO`.
+Lookups are local. The node never downloads data at runtime or sends client IPs to third parties. In the default `auto` mode, online upgrades and rollbacks switch IPinfo Lite and NOTICE with the program. Releases without a database use the system installation directory. Explicit paths and `off` stay in effect.
+
+Online upgrades leave the supervisor in place. For supervisors running v1.10.0 or earlier, update the host package or container image and restart the service once to enable database delivery in subsequent online upgrades.
 
 ### WebSocket entry
 

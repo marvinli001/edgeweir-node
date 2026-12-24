@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +52,73 @@ func TestExtractionRejectsTraversalLinksAndOversizedMembers(t *testing.T) {
 		})
 	}
 }
+func TestReleaseIPinfo(t *testing.T) {
+	unpack := func(files ...string) (Bundle, error) {
+		t.Helper()
+		dir := t.TempDir()
+		archive := filepath.Join(dir, "release.tar.gz")
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for _, name := range append(files, "edgeweir-node", "lua/edgeweir/init.lua") {
+			if err := tw.WriteHeader(&tar.Header{Name: "release/" + name, Size: int64(len(name))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(tw, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(archive, buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		b := Bundle{Dir: filepath.Join(dir, "unpacked")}
+		return b, extract(archive, b.Dir, "release")
+	}
+	for _, file := range []string{ipinfoFile, ipinfoNotice} {
+		if _, err := unpack(file); err == nil {
+			t.Fatalf("accepted %s alone", file)
+		}
+	}
+	old, err := unpack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := unpack(ipinfoFile, ipinfoNotice, "geoip/other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{ipinfoFile, ipinfoNotice} {
+		if data, err := os.ReadFile(filepath.Join(next.Dir, file)); err != nil || string(data) != file {
+			t.Fatalf("missing or incorrect %s: %v", file, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(next.Dir, "geoip/other")); !os.IsNotExist(err) {
+		t.Fatal("unexpected GeoIP file extracted")
+	}
+	s := Supervisor{opts: Options{AutoIPinfo: true, Executable: "/usr/bin/edgeweir-node"}}
+	if args := s.childCommand(next).Args; !slices.Contains(args, filepath.Join(next.Dir, ipinfoFile)) {
+		t.Fatalf("missing release database: %v", args)
+	}
+	for _, b := range []Bundle{old, {}} {
+		if args := s.childCommand(b).Args; slices.Contains(args, "--geoip-ipinfo") {
+			t.Fatalf("rollback retained release database: %v", args)
+		}
+	}
+	s.opts.AutoIPinfo = false
+	for _, setting := range []string{"off", "/custom/db.mmdb"} {
+		s.opts.RunArgs = []string{"--geoip-ipinfo", setting}
+		if args := s.childCommand(next).Args; !slices.Equal(args[2:len(args)-2], s.opts.RunArgs) {
+			t.Fatalf("overrode operator setting: %v", args)
+		}
+	}
+}
+
 func TestSubprocessOutputCapCannotBeBypassedByReaderFrom(t *testing.T) {
 	out := &cappedOutput{limit: 8}
 	_, err := io.Copy(out, strings.NewReader(strings.Repeat("x", 1024)))

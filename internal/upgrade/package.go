@@ -233,6 +233,12 @@ func Prepare(ctx context.Context, o Trust, t Task) (Bundle, error) {
 	}
 	return Bundle{TaskID: t.ID, Version: t.Version, Dir: dest, SHA256: t.SHA256}, nil
 }
+
+const (
+	ipinfoFile   = "geoip/ipinfo_lite.mmdb"
+	ipinfoNotice = "geoip/NOTICE"
+)
+
 func extract(archive, destination, root string) error {
 	file, err := os.Open(archive)
 	if err != nil {
@@ -276,8 +282,12 @@ func extract(archive, destination, root string) error {
 			return errors.New("duplicate upgrade archive member")
 		}
 		seen[rel] = true
-		if rel != "edgeweir-node" && !(strings.HasPrefix(rel, "lua/edgeweir/") && strings.HasSuffix(rel, ".lua") && !strings.Contains(strings.TrimPrefix(rel, "lua/edgeweir/"), "/")) {
+		lua := path.Dir(rel) == "lua/edgeweir" && strings.HasSuffix(rel, ".lua")
+		if rel != "edgeweir-node" && !lua && rel != ipinfoFile && rel != ipinfoNotice {
 			continue
+		}
+		if (rel == ipinfoFile || rel == ipinfoNotice) && h.Size == 0 {
+			return errors.New("empty IPinfo release file")
 		}
 		target := filepath.Join(destination, filepath.FromSlash(rel))
 		if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
@@ -298,6 +308,15 @@ func extract(archive, destination, root string) error {
 	for _, name := range []string{"edgeweir-node", "lua/edgeweir/init.lua"} {
 		if !fsutil.Exists(filepath.Join(destination, name)) {
 			return errors.New("upgrade bundle lacks executable or Lua entry point")
+		}
+	}
+	// Older archives omit both files. Never install the database without its attribution.
+	if seen[ipinfoFile] != seen[ipinfoNotice] {
+		return errors.New("incomplete IPinfo release files")
+	}
+	if seen[ipinfoFile] {
+		if err = fsutil.SyncDir(filepath.Join(destination, "geoip")); err != nil {
+			return err
 		}
 	}
 	for _, dir := range []string{"lua/edgeweir", "lua", ""} {

@@ -842,7 +842,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 			engineConfig.DebugSink = debugLogs.Add
 		}
 		err = upgrade.Run(ctx, upgrade.Options{Trust: upgrade.Trust{StateDir: state, Source: *upgradeSource, Cosign: *cosignBin, PublicKey: key, AllowHTTP: *upgradeHTTP}, Executable: executable, LuaDir: abs(*luaDir), Version: version.Version, RunArgs: args, Log: log, Output: stderr,
-			Engine: &engineConfig, AllowDowngrade: *downgrade, Logs: nodeLogs, DebugLogs: debugLogs})
+			Engine: &engineConfig, AllowDowngrade: *downgrade, AutoIPinfo: *geoIPinfo == "auto", Logs: nodeLogs, DebugLogs: debugLogs})
 		if errors.Is(err, upgrade.ErrDecommissioned) {
 			log.Info("supervisor stopped", "err", err)
 			return upgrade.DecommissionedExit()
