@@ -192,10 +192,9 @@ func TestRenderWAFGolden(t *testing.T) {
 			t.Errorf("nginx.conf lacks %q", want)
 		}
 	}
-	// ModSecurity is on only in the CRS locations: one per server and body
-	// limit (sites with the same limit share one).
-	if n := strings.Count(conf, "modsecurity on;"); n != 2*len(plan.WAFBodyLimits()) {
-		t.Errorf("modsecurity on in %d locations, want %d", n, 2*len(plan.WAFBodyLimits()))
+	// Local prefetches bypass waf.enter; each public server keeps all limits.
+	if n := strings.Count(conf, "modsecurity on;"); n != len(plan.WAFBodyLimits()) {
+		t.Errorf("modsecurity on in %d locations, want %d", n, len(plan.WAFBodyLimits()))
 	}
 	for _, site := range plan.Sites {
 		if strings.Contains(conf, site.ID) {
@@ -250,6 +249,47 @@ func TestRenderWAFGolden(t *testing.T) {
 	e.Token = configir.WAFExclusionToken("crs-block", e.Path, e.Exact, e.RuleIDs, e.Targets)
 	if other, err = Render(p, plan); err != nil || bytes.Equal(got, other) {
 		t.Fatalf("changing an exclusion entry did not change nginx.conf: %v", err)
+	}
+}
+
+func TestRenderWAFPublicListeners(t *testing.T) {
+	plan := wafPlan()
+	plan.Listeners = []configir.Listener{{Port: 80}, {Port: 8080}, {Port: 443, TLS: true, HTTP2: true}}
+	dedicated := tlsSite("dedicated", "dedicated.test", configir.TLSOptions{HTTP2: true})
+	dedicated.WAF = &configir.WAF{Mode: configir.WAFModeBlock, ParanoiaLevel: 1,
+		AnomalyThreshold: 5, RequestBodyLimit: 1048576}
+	plan.Sites = append(plan.Sites, dedicated)
+	p := wafParams()
+	p.ListenIPv6 = true
+	got, err := Render(p, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "waf-listeners.conf.golden", got)
+	public, local, dedicatedPublic := 0, 0, false
+	for _, server := range strings.Split(string(got), "\n    server {")[1:] {
+		if !strings.Contains(server, "set $edgeweir_local ") {
+			continue
+		}
+		count := strings.Count(server, "location @edgeweir_waf_")
+		if strings.Contains(server, `set $edgeweir_local "1";`) {
+			local++
+			if count != 0 || strings.Contains(server, "modsecurity on;") {
+				t.Errorf("local prefetch server has WAF locations")
+			}
+			continue
+		}
+		public++
+		if strings.Contains(server, "server_name dedicated.test;") {
+			dedicatedPublic = true
+		}
+		if count != len(plan.WAFBodyLimits()) ||
+			strings.Count(server, "modsecurity on;") != len(plan.WAFBodyLimits()) {
+			t.Errorf("public server has %d WAF locations, want %d", count, len(plan.WAFBodyLimits()))
+		}
+	}
+	if public != 6 || local != 2 || !dedicatedPublic {
+		t.Errorf("edge servers public=%d local=%d dedicated=%t", public, local, dedicatedPublic)
 	}
 }
 

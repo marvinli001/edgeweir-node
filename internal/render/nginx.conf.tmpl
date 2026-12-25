@@ -780,6 +780,7 @@ http {
             proxy_read_timeout 15s;
             proxy_send_timeout 15s;
         }
+{{- if not .Local }}
 {{- range $.WAFBodyLimits }}
 
         # OWASP CRS for sites inspecting {{ if . }}up to {{ . }} bytes of the request body{{ else }}no request body{{ end }}:
@@ -800,6 +801,7 @@ http {
             body_filter_by_lua_block { require("edgeweir.router").body_filter() }
             log_by_lua_block { require("edgeweir.stats").log(true) }
         }
+{{- end }}
 {{- end }}
 {{- range $.BodyTiers }}
 
