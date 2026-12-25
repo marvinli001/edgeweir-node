@@ -74,7 +74,7 @@ http {
             ipv6 = false,
             -- Identifies this file; GET /v1/status reports it, so the agent
             -- can tell that a reload really loaded it.
-            conf_id = "3f97d33e98c56e81",
+            conf_id = "e53de512f9cbefdc",
             -- Empty when the agent serves no GeoIP database (edgeweir.geoip).
             geoip_socket = "",
             -- The agent's socket for PURGE requests (edgeweir.purgemethod).
@@ -1563,6 +1563,8 @@ http {
         # Variables location / sets are unset for requests that never got
         # there.
         location @edgeweir_error {
+            # Only renders a local response; never forwards the rejected request.
+            modsecurity off;
             uninitialized_variable_warn off;
             content_by_lua_block { require("edgeweir.router").error_page() }
             log_by_lua_block { require("edgeweir.stats").log(true) }
@@ -1847,6 +1849,8 @@ http {
         # Variables location / sets are unset for requests that never got
         # there.
         location @edgeweir_error {
+            # Only renders a local response; never forwards the rejected request.
+            modsecurity off;
             uninitialized_variable_warn off;
             content_by_lua_block { require("edgeweir.router").error_page() }
             log_by_lua_block { require("edgeweir.stats").log(true) }

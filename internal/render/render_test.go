@@ -976,6 +976,9 @@ func TestRenderErrorPages(t *testing.T) {
 		if edge && !strings.Contains(body, "uninitialized_variable_warn off;") {
 			t.Error("an edge error location warns about the variables location / did not set")
 		}
+		if edge && i < len(named) && !strings.Contains(body, "modsecurity off;") {
+			t.Error("a local edge error page cannot serve a ModSecurity intervention")
+		}
 		// Only the edge's named location counts requests (from location /
 		// or a CRS location; requests without a URI have no site).
 		counts := strings.Contains(body, `log_by_lua_block { require("edgeweir.stats").log(true) }`)
@@ -985,7 +988,7 @@ func TestRenderErrorPages(t *testing.T) {
 		if internalLoc := i >= len(named); internalLoc != strings.Contains(body, "internal;") {
 			t.Errorf("error location internal: %v\n%s", internalLoc, body)
 		}
-		for _, banned := range []string{"proxy_pass", "modsecurity on"} {
+		for _, banned := range []string{"proxy_pass", "modsecurity on", "ngx.exec", "ngx.location.capture"} {
 			if strings.Contains(body, banned) {
 				t.Errorf("error location has %q", banned)
 			}

@@ -25,7 +25,7 @@ def request(connection, path="/", headers=None, method="GET", body=None):
     try:
         connection.request(method, path, body, {"Host": "p1.invalid", **(headers or {})})
         response = connection.getresponse()
-        return response.status, response.read()
+        return response.status, response.read(), dict(response.getheaders())
     finally:
         connection.close()
 
@@ -47,6 +47,10 @@ def main():
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            self.do_GET()
+
         def log_message(self, *_):
             pass
 
@@ -57,7 +61,9 @@ def main():
     if "daemon off;" not in (work / "nginx.conf").read_text():
         command += ["-g", "daemon off;"]
     environment = os.environ.copy()
-    environment["LD_LIBRARY_PATH"] = str(artifact / "lib")
+    environment["LD_LIBRARY_PATH"] = os.pathsep.join(
+        filter(None, [str(artifact / "lib"), environment.get("LD_LIBRARY_PATH")]))
+    (work / "access.log").write_text("")
     precheck = subprocess.run(command + ["-t"], env=environment)
     assert precheck.returncode == 0, ("precheck", precheck.returncode)
     with (work / "runtime.log").open("w") as output:
@@ -79,9 +85,9 @@ def main():
                             "request_body_limit": 131072},
                 }],
             }
-            status, body = request(UnixConnection(str(work / "control.sock"), timeout=5),
-                                   "/v1/sites", {"Content-Type": "application/json"},
-                                   "PUT", json.dumps(document))
+            status, body, _ = request(UnixConnection(str(work / "control.sock"), timeout=5),
+                                      "/v1/sites", {"Content-Type": "application/json"},
+                                      "PUT", json.dumps(document))
             assert status in (200, 201), (status, body)
             for index in range(30):
                 path = "/p1-prefetch-" + str(index)
@@ -92,10 +98,21 @@ def main():
                 assert public[0] == 403 and len(seen) == before, public
                 local = request(UnixConnection(str(work / "edge.sock"), timeout=5), path,
                                 {**headers, "X-Edgeweir-Prefetch-Addr": "127.0.0.1"})
-                assert local == (200, path.encode()) and len(seen) == before + 1, local
+                assert local[:2] == (200, path.encode()) and len(seen) == before + 1, local
                 allowed = request(http.client.HTTPConnection("127.0.0.1", 18080, timeout=5),
                                   path + "-safe", {"Host": "p1.invalid"})
-                assert allowed == (200, (path + "-safe").encode()), allowed
+                assert allowed[:2] == (200, (path + "-safe").encode()), allowed
+                before = len(seen)
+                invalid = request(http.client.HTTPConnection("127.0.0.1", 18080, timeout=5),
+                                  path, {"Content-Type": "application/json"}, "POST", "{bad")
+                assert invalid[0] == 400 and len(seen) == before, invalid
+                assert b"<h1>Bad request</h1>" in invalid[1], invalid
+                assert invalid[2].get("X-Edgeweir-Error") == "waf-blocked", invalid
+                assert invalid[2].get("Content-Type") == "text/html; charset=utf-8", invalid
+                assert invalid[2].get("Cache-Control") == "no-store", invalid
+                valid = request(http.client.HTTPConnection("127.0.0.1", 18080, timeout=5),
+                                path, {"Content-Type": "application/json"}, "POST", "{}")
+                assert valid[:2] == (200, path.encode()) and len(seen) == before + 1, valid
             output.flush()
             error_log = (work / "runtime.log").read_text()
             if (work / "nginx/logs/error.log").exists():
@@ -104,8 +121,12 @@ def main():
             master.send_signal(signal.SIGQUIT)
             code = master.wait(timeout=35)
             assert code == 0, ("shutdown", code)
+            records = (work / "access.log").read_text().splitlines()
+            assert sum(line.startswith("400 1 ") and "200002" in line.split()[2].split(",")
+                       for line in records) == 30, records
             result = dict(exit_code=0, pairs=30, public_denied=30, local_allowed=30,
                           public_safe=30, rule_id=390000, origin_requests=len(seen),
+                          malformed_json_denied=30, valid_json_allowed=30,
                           precheck_exit=precheck.returncode, shutdown_exit=code)
             (work / "result.json").write_text(json.dumps(result, indent=2) + "\n")
             print(json.dumps(result), flush=True)

@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,6 +44,10 @@ func TestRenderWAFPrefetchFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	conf = append([]byte("env LUA_PATH;\nenv LUA_CPATH;\n"), conf...)
+	conf = bytes.Replace(conf, []byte("access_log off;"), []byte(
+		"log_format fixture '$status $modsecurity_intervention $modsecurity_triggered_rules';\n"+
+			"    access_log "+root+"/access.log fixture;"), 1)
 	path, _, err := ModSecurityConf(p, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +55,9 @@ func TestRenderWAFPrefetchFixture(t *testing.T) {
 	for name, data := range map[string][]byte{
 		root + "/nginx.conf": conf,
 		path: []byte("SecRuleEngine On\nSecRequestBodyAccess On\nSecAuditEngine Off\n" +
+			"SecRule REQUEST_HEADERS:Content-Type \"^application/json\" " +
+			"\"id:200001,phase:1,pass,nolog,ctl:requestBodyProcessor=JSON\"\n" +
+			"SecRule REQBODY_ERROR \"!@eq 0\" \"id:200002,phase:2,deny,status:400,log\"\n" +
 			"SecRule REQUEST_HEADERS:X-P1-Block \"@streq yes\" " +
 			"\"id:390000,phase:1,deny,status:403,log,msg:'synthetic prefetch marker'\"\n"),
 	} {

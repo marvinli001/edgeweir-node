@@ -16,5 +16,7 @@ flock /data/locks/check.lock bash -c '
 flock /data/locks/heavy.lock sudo unshare --net bash -c '
     set -euo pipefail
     ip link set lo up
-    exec /usr/sbin/runuser -u "$1" -- python3 "$2/packaging/openresty/test/prefetch-waf.py" "$3" "$4"
-' bash "$(id -un)" "$source_root" "$work" "$artifact"
+    exec /usr/sbin/runuser -u "$1" -- env LUA_PATH="$5" LUA_CPATH="$6" LD_LIBRARY_PATH="$7" \
+        python3 "$2/packaging/openresty/test/prefetch-waf.py" "$3" "$4"
+' bash "$(id -un)" "$source_root" "$work" "$artifact" \
+    "${LUA_PATH:-}" "${LUA_CPATH:-}" "${LD_LIBRARY_PATH:-}"
