@@ -500,6 +500,178 @@ test("l4control.dispatch: the relay's endpoints", function()
   eq((l4control.dispatch("GET", "/v1/other", "")), 404)
 end)
 
+local function with_sampler(fn)
+  reset()
+  local saved = {
+    now = ngx.now, sleep = ngx.sleep, at = ngx.timer.at, exiting = ngx.worker.exiting,
+    pids = ngx.worker.pids, log = ngx.log, var = ngx.var, ctx = ngx.ctx.edgeweir_l4,
+    sample = l4.sample, sweep = l4.sweep,
+  }
+  local clock = { now = 100, exiting = false, sleeps = {}, samples = {}, sweeps = {}, errors = {} }
+  ngx.now = function() return clock.now end
+  ngx.worker.exiting = function() return clock.exiting end
+  ngx.worker.pids = function() return { ngx.worker.pid() } end
+  ngx.timer.at = function(delay, callback)
+    eq(delay, 0, "sampler only creates its initial immediate timer")
+    clock.callback = callback
+    return true
+  end
+  ngx.sleep = function(delay)
+    assert(delay >= 0.001 and delay <= 0.25, "bounded positive shutdown wait")
+    clock.sleeps[#clock.sleeps + 1] = delay
+    if clock.quantized then
+      clock.now = (math.floor(clock.now * 1000 + 0.5) + math.floor(delay * 1000)) / 1000
+    else
+      clock.now = clock.now + delay + (clock.oversleep or 0)
+    end
+    assert(clock.now < 200, "sampler did not terminate")
+    if clock.advance then clock.advance(clock) end
+  end
+  ngx.log = function(_, ...)
+    clock.errors[#clock.errors + 1] = table.concat({ ... })
+  end
+  l4.sample = function(now)
+    clock.samples[#clock.samples + 1] = now
+    saved.sample(now)
+    clock.now = clock.now + (clock.sample_cost or 0)
+    if clock.sample_error then error("sample failure") end
+  end
+  l4.sweep = function(pids, now)
+    clock.sweeps[#clock.sweeps + 1] = now
+    if clock.sweep_error then error("sweep failure") end
+    return saved.sweep(pids, now)
+  end
+  local ok, err = xpcall(function()
+    l4.init_worker()
+    assert(clock.callback)
+    fn(clock)
+  end, debug.traceback)
+  ngx.now, ngx.sleep, ngx.timer.at = saved.now, saved.sleep, saved.at
+  ngx.worker.exiting, ngx.worker.pids, ngx.log = saved.exiting, saved.pids, saved.log
+  ngx.var, ngx.ctx.edgeweir_l4 = saved.var, saved.ctx
+  l4.sample, l4.sweep = saved.sample, saved.sweep
+  for key in pairs(l4.live) do l4.live[key] = nil end
+  assert(ok, err)
+end
+
+test("sampler: premature callback and already exiting idle worker never sleep", function()
+  with_sampler(function(c)
+    c.callback(true)
+    eq(#c.sleeps, 0)
+    c.exiting = true
+    c.callback(false)
+    eq(#c.sleeps, 0)
+    eq(#c.samples, 0)
+  end)
+end)
+
+test("sampler: idle shutdown at different phases wakes within 250 ms", function()
+  for _, phase in ipairs({ 0.01, 0.24, 0.26, 1.1, 5.1, 9.74, 9.99 }) do
+    with_sampler(function(c)
+      c.advance = function()
+        c.exiting = c.now >= 100 + phase
+      end
+      c.callback(false)
+      assert(c.now - 100 - phase <= 0.25 + 1e-9)
+      eq(#c.samples, 0, "no unnecessary final idle sample")
+    end)
+  end
+end)
+
+test("sampler: absolute deadlines do not accumulate wake or sample cost", function()
+  with_sampler(function(c)
+    c.oversleep, c.sample_cost = 0.003, 0.07
+    c.advance = function() c.exiting = c.now >= 131 end
+    c.callback(false)
+    eq(#c.samples, 3)
+    for i, now in ipairs(c.samples) do
+      assert(math.abs(now - (100 + 10 * i)) < 0.005, "sampling deadline drift")
+    end
+    eq(#c.sweeps, 1)
+  end)
+end)
+
+test("sampler: a stalled sample skips elapsed deadlines without a busy loop", function()
+  with_sampler(function(c)
+    c.sample_cost = 25
+    c.advance = function() c.exiting = c.now >= 141 end
+    c.callback(false)
+    eq(#c.samples, 2)
+    eq(c.samples[1], 110)
+    eq(c.samples[2], 140)
+  end)
+end)
+
+test("sampler: millisecond clock and timer rounding do not spin near deadlines", function()
+  with_sampler(function(c)
+    c.now, c.quantized = 100.123, true
+    c.advance = function() c.exiting = c.now >= 131.5 end
+    c.callback(false)
+    eq(#c.samples, 3)
+    assert(#c.sleeps <= 130, "unexpected idle wakeups")
+  end)
+end)
+
+test("sampler: active TCP and UDP finish once, including final bytes across minutes", function()
+  with_sampler(function(c)
+    local a = app()
+    assert(l4.replace(cjson.encode({ revision = "2", apps = { a } })))
+    local pid = ngx.worker.pid()
+    local tcp, udp = { rx = 10, tx = 20 }, { rx = 5, tx = 10 }
+    for key, counters in pairs({ tcp = tcp, udp = udp }) do
+      assert(l4.admit(a, "192.0.2.1", c.now, pid) == nil)
+      l4.count(a.id, "conn", 1, c.now)
+      l4.live[key] = { app = a.id, relay = counters, rx = 0, tx = 0 }
+    end
+    l4.peak(a.id, 2, c.now)
+    local function close(key, counters)
+      ngx.ctx.edgeweir_l4 = { app = a, pid = pid, try = 0, counters = counters }
+      ngx.var = { connection = key }
+      l4.log()
+    end
+    c.exiting = true
+    c.advance = function()
+      if c.now >= 115 then tcp.rx, tcp.tx, udp.rx, udp.tx = 20, 40, 9, 18 end
+      if c.now >= 121.1 and l4.live.tcp then
+        tcp.rx, tcp.tx = 22, 44
+        close("tcp", tcp)
+        eq(ngx.shared.edgeweir_l4_state:get("c|" .. a.id), 1)
+      end
+      if c.now >= 125 then udp.rx, udp.tx = 15, 30 end
+      if c.now >= 131.1 and l4.live.udp then close("udp", udp) end
+    end
+    c.callback(false)
+    eq(#c.samples, 3)
+    eq(#c.sweeps, 1)
+    eq(ngx.shared.edgeweir_l4_state:get("c|" .. a.id), 0)
+    eq(ngx.shared.edgeweir_l4_state:get("p|" .. pid .. "|" .. a.id), nil)
+    local minutes = l4.drain(240)
+    eq(#minutes, 2)
+    eq(minutes[1].minute, 60)
+    eq(minutes[1].connections, 2)
+    eq(minutes[1].bytes_received, 15)
+    eq(minutes[1].bytes_sent, 30)
+    eq(minutes[1].peak_concurrent, 2)
+    eq(minutes[2].minute, 120)
+    eq(minutes[2].bytes_received, 22)
+    eq(minutes[2].bytes_sent, 44)
+    eq(minutes[2].peak_concurrent, 2)
+    eq(#l4.drain(240), 0, "no duplicate final accounting")
+    assert(c.now < 131.4, "last log releases the sampler promptly")
+  end)
+end)
+
+test("sampler: sampling and sweep failures retain cadence and exit checks", function()
+  with_sampler(function(c)
+    c.sample_error, c.sweep_error = true, true
+    c.advance = function() c.exiting = c.now >= 131 end
+    c.callback(false)
+    eq(#c.samples, 3)
+    eq(#c.sweeps, 1)
+    eq(#c.errors, 4)
+  end)
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)

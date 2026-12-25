@@ -587,7 +587,11 @@ agent 每 5 秒调用 `POST /v1/security/drain`（每次最多 1000 条，满了
 
 `revision` 和 `cache_generation` 用字符串传递，因为 Lua 的数字是 double。S3 源站带 `s3`（region、bucket、credential_id，以及 agent 从 `GetOriginCredentials` 取得后填入的密钥）；被地址策略拒绝的源站带 `"forbidden": true`。`keep_cache_tag`、`error_pages`（状态码到模板，`intercept` 为拦截源站错误）、`active_health`（计入主动检查标记；检查参数只在 agent 的 `Plan` 里）、`affinity`（cookie 有效期）只在设置了时出现。表级还有 `tag_ttl`（Cache-Tag 索引的有效期：最长的 cache zone `inactive`）、`platform_error_pages`（空模板不出现）、`offline_hosts`、`http_challenges`（HTTP-01 应答）、`ip_lists`、`platform_rules`、`platform_protection`（`{under_attack, challenge}`）；站点还有 `log_sample_rate`、`rules`、`protection`（§3.14、§3.15）、`certificate_id`、`tls`（强制 HTTPS、HSTS、最低 TLS 版本、OCSP stapling 等策略）和 `certificate`（agent 填入的证书链、私钥、指纹、OCSP 响应与密钥类型 `key_type`（`ec` / `rsa`）、EC 的曲线 `curve`）；不止一张证书的站点另有 `additional_certificate_ids` 与 `certificates`（全部证书，按网站中的顺序，第一张即 `certificate`，各带 `dns_names`），开启客户端证书的站点有 `client_certificate`（`mode`、`ca_pem`、`depth`、`forward_headers`），有证书的站点有 `tls_session_context`（§3.27）。握手时 `edgeweir.tls` 按 SNI 从站点表取证书，换证书不需要 reload。
 
-`PUT /v1/sites` 在 `edgeweir_sites` 里以版本前缀写入新表（`v<N>:site:<id>`、`v<N>:host:<name>`、`v<N>:wild:<name>`、`v<N>:cfg`（允许清单、cdn-id、HTTP-01 应答、IP 名单与平台规则），使用 `safe_set`，内存不足时整体回滚并返回 507），写完后翻转 `edgeweir_meta` 中的 `version`，请求永远不会看到写了一半的表。上一版本保留到下一次替换，供翻转瞬间仍在处理的请求使用。每个 worker 有三个 lua-resty-lrucache：解码后的站点（含轮询和哈希环状态）与表设置、Host 命中（精确域名；泛域名按上一级域名只缓存一条，随机子域名不增加条目）、Host 未命中（独立的小缓存，1024 条），键里带版本号，翻转即失效；伪造 Host 的洪泛只会冲刷未命中缓存。
+`PUT /v1/sites` 在 `edgeweir_sites` 里以版本前缀写入新表，包括 `v<N>:site:<id>`、域名索引、`v<N>:cfg`（允许清单、cdn-id、HTTP-01 应答、IP 名单与平台规则）和同代 `v<N>:status`。写入使用 `safe_set`，内存不足时整体回滚并返回 507。全部写完后翻转 `edgeweir_meta` 中的 `version`，状态查询与请求都按已发布版本读取，发布中断不会把候选 revision 或哈希报告为生效。上一版本保留到下一次替换，供翻转瞬间仍在处理的请求使用。
+
+每个 worker 的解码缓存总计最多 20,000 项，站点与表设置共用容量。它只强引用已发布 `current` 与 `prev_version` 精确指定的两代对象，观察切换时一起淘汰其他代的站点和配置。发布失败造成的版本跳号不改变保留规则，迟到的旧读不驱逐新代。在途请求继续持有自己的对象，旧对象不会被原地修改。CC 按同一配置快照读取站点，路径状态以站点对象为弱键，删除或轮换站点 ID 不保留历史路径缓存。
+
+Host 命中、后缀及模式匹配、Host 未命中各用独立且有界的 lua-resty-lrucache，继续校验版本并保留前代回退。精确域名缓存与随机子域名隔离，泛域名按上一级域名只缓存一条，未命中缓存最多 1024 条。共享字典的容量与 worker 解码对象的实际驻留内存分别计量。
 
 shared dict 在 HUP reload 时保留，在 nginx 重启后清空。agent 每 5s（以及收到 nginx 启动事件时）调用 `GET /v1/status`，发现 `version=0`、revision/哈希/cdn-id 与期望不符，或标记集合 id 不同就重新推送。
 

@@ -180,6 +180,64 @@ test("an attacked path escalates alone", function()
   eq(#events("site_level"), 0, "no site event")
 end)
 
+local function path_maps()
+  for i = 1, 20 do
+    local name, value = debug.getupvalue(cc.level, i)
+    if name == "pmaps" then return value end
+  end
+  error("path map cache not found")
+end
+
+test("path maps belong to exact site objects and forget clears them", function()
+  local old = site({ url_qps = 1 })
+  dict:set("lv|" .. old.id, 8)
+  dict:set("xm|" .. old.id, "2\t/old")
+  eq(level(old, "/old"), 2)
+  local current = site({ url_qps = 1 })
+  -- The same map sequence can reappear after shared state expires.
+  dict:set("xm|" .. current.id, "3\t/new")
+  eq(level(current, "/new"), 3)
+  eq(level(current, "/old"), 0)
+  eq(level(old, "/old"), 2)
+  eq(level(old, "/new"), 0)
+  cc.forget()
+  eq(level(old, "/new"), 3)
+  eq(level(old, "/old"), 0)
+  eq(getmetatable(path_maps()).__mode, "k")
+end)
+
+test("traffic escalations release rotated and removed site path maps", function()
+  local refs = setmetatable({}, { __mode = "v" })
+  local memory = {}
+  for i = 1, 300 do
+    do
+      local s = site({ window = 1, url_qps = 1, escalate = 1, cooldown = 300, max_level = "js" })
+      s.id = "rotation-" .. i
+      for _ = 1, 4 do second(s, 20, "/login-" .. i) end
+      eq(level(s, "/login-" .. i), 2)
+      refs[i] = assert(path_maps()[s])
+      -- Exercise the real removal sweep after an evaluated site disappears.
+      cc.sites = function() return { s } end
+      cc.evaluate(T)
+      cc.sites = function() return {} end
+      cc.evaluate(T)
+      eq(dict:get("lv|" .. s.id), nil)
+    end
+    if i == 10 or i == 100 or i == 300 then
+      collectgarbage("collect")
+      collectgarbage("collect")
+      local retained = 0
+      for _ in pairs(path_maps()) do retained = retained + 1 end
+      eq(retained, 0, "deleted site maps collected")
+      memory[i] = collectgarbage("count")
+      print(string.format("path-map diagnostic round=%d lua_kib=%.2f retained=%d",
+        i, memory[i], retained))
+    end
+  end
+  for _, map in pairs(refs) do assert(map == nil, "retained old path map") end
+  assert(memory[300] - memory[100] < 1024, "path-map heap keeps growing")
+end)
+
 test("turning CC off clears the site's state, thresholds changes keep it", function()
   local policy = { window = 5, site_qps = 50, url_qps = 20, escalate = 1, cooldown = 300, max_level = "captcha" }
   local s = site(policy)

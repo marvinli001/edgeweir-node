@@ -538,7 +538,7 @@ function _M.lifted(site_id, addr)
   end
 end
 
-local pmaps = {}
+local pmaps = setmetatable({}, { __mode = "k" })
 
 -- level returns the CC level of a request: the site's, or the path's when
 -- the path is escalated above it.
@@ -548,14 +548,14 @@ function _M.level(site, path)
   local level = v % 8
   local version = (v - level) / 8
   if version > 0 and path then
-    local m = pmaps[site.id]
+    local m = pmaps[site]
     if not m or m.version ~= version then
       m = { version = version, paths = {} }
       for line in (dict():get("xm|" .. site.id) or ""):gmatch("[^\n]+") do
         local l, p = line:match("^(%d)\t(.+)$")
         if l then m.paths[p] = tonumber(l) end
       end
-      pmaps[site.id] = m
+      pmaps[site] = m
     end
     local pl = m.paths[path]
     if pl and pl > level then level = pl end
@@ -565,7 +565,7 @@ end
 
 -- forget drops worker-local state (tests).
 function _M.forget()
-  locals, pmaps = {}, {}
+  locals, pmaps = {}, setmetatable({}, { __mode = "k" })
 end
 
 -- site returns the site with id from the current site table, or nil
@@ -578,11 +578,12 @@ end
 -- before the first table (replaced in tests).
 _M.sites = function()
   local store = require("edgeweir.store")
-  local ids = store.config().cc_sites
+  local cfg, version = store.config()
+  local ids = cfg.cc_sites
   if not ids then return nil end
   local out = {}
   for _, id in ipairs(ids) do
-    local site = store.site_current(id)
+    local site = store.site(version, id)
     if site and site._cc then out[#out + 1] = site end
   end
   return out

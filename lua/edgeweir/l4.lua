@@ -739,27 +739,33 @@ local function sampler(premature)
   end
   local pid = ngx.worker.pid()
   local ticks = 0
+  local deadline = ngx.now() + _M.SAMPLE_INTERVAL
   while true do
-    ngx.sleep(_M.SAMPLE_INTERVAL)
-    local now = ngx.now()
-    local ok, err = pcall(_M.sample, now)
-    if not ok then
-      ngx.log(ngx.ERR, "edgeweir: layer-4 sampling failed: ", err)
-    end
-    ticks = ticks + 1
-    if ticks % _M.SWEEP_EVERY == 0 then
-      local pids = ngx.worker.pids and ngx.worker.pids()
-      if pids and #pids > 0 and state():add("#sweep", pid, _M.SAMPLE_INTERVAL * _M.SWEEP_EVERY - 1) then
-        ok, err = pcall(_M.sweep, pids, now)
-        if not ok then
-          ngx.log(ngx.ERR, "edgeweir: layer-4 connection sweep failed: ", err)
-        end
-      end
-    end
-    -- Old workers of a reload keep counting until their last session
-    -- ends (they exit then).
     if ngx.worker.exiting() and next(live) == nil then
       return
+    end
+    local now = ngx.now()
+    if now < deadline then
+      -- Sub-millisecond sleeps round down to zero in nginx. This callback
+      -- can still sleep while shutdown rejects new nonzero-delay timers.
+      ngx.sleep(math.min(0.25, math.max(0.001, deadline - now)))
+    else
+      local ok, err = pcall(_M.sample, now)
+      if not ok then
+        ngx.log(ngx.ERR, "edgeweir: layer-4 sampling failed: ", err)
+      end
+      ticks = ticks + 1
+      if ticks % _M.SWEEP_EVERY == 0 then
+        local pids = ngx.worker.pids and ngx.worker.pids()
+        if pids and #pids > 0 and state():add("#sweep", pid, _M.SAMPLE_INTERVAL * _M.SWEEP_EVERY - 1) then
+          ok, err = pcall(_M.sweep, pids, now)
+          if not ok then
+            ngx.log(ngx.ERR, "edgeweir: layer-4 connection sweep failed: ", err)
+          end
+        end
+      end
+      -- Keep the original sampling phase without catching up missed ticks.
+      deadline = deadline + (floor((ngx.now() - deadline) / _M.SAMPLE_INTERVAL) + 1) * _M.SAMPLE_INTERVAL
     end
   end
 end

@@ -8,6 +8,7 @@
 --   v<N>:wild:<name>  site id for a wildcard suffix ("*.<name>")
 --   v<N>:sfx:<name>   site id for a suffix of any depth (".<name>",
 --                     domains-v2)
+--   v<N>:status      metadata committed with this table
 --   v<N>:cfg          JSON of the table settings (origin allow list,
 --                     cdn_id, HTTP-01 answers, IP lists, platform rules,
 --                     platform protection, ids of the sites with CC, the
@@ -21,8 +22,8 @@
 -- edgeweir_meta["version"]; requests never observe a half-written table.
 -- The previous table is kept until the next replacement so requests that
 -- started before the flip can still resolve. Each worker caches decoded
--- sites and host lookups in lua-resty-lrucache instances keyed by version,
--- so a flip invalidates them implicitly:
+-- sites and host lookups in lua-resty-lrucache instances. Only the published
+-- current and previous versions may retain decoded objects in a worker:
 --
 --   sites   decoded sites (with their round-robin and hash-ring state)
 --           and table settings;
@@ -77,8 +78,30 @@ local function new_cache(name, size)
   return c
 end
 
-local function lru()
-  return new_cache("sites", _M.SITE_CACHE_SIZE)
+local cached_version, cached_previous
+
+local function lru(version)
+  local current = meta:get("version")
+  local previous = meta:get("prev_version")
+  -- prev_version is written before version. Ignore that intermediate pair,
+  -- and never let a delayed observation move a worker's cache backwards.
+  if current and current == meta:get("version")
+      and (not previous or previous < current)
+      and (not cached_version or current >= cached_version) then
+    if current ~= cached_version or previous ~= cached_previous then
+      local c = caches.sites
+      if c then
+        for _, key in ipairs(c:get_keys()) do
+          local ver = tonumber(key:match("^[cs]:(%d+)"))
+          if ver ~= current and ver ~= previous then c:delete(key) end
+        end
+      end
+      cached_version, cached_previous = current, previous
+    end
+  end
+  if version and (version == cached_version or version == cached_previous) then
+    return new_cache("sites", _M.SITE_CACHE_SIZE)
+  end
 end
 
 local function hosts()
@@ -599,14 +622,6 @@ function _M.replace(doc)
     count = count + 1
   end
 
-  if failure then
-    for i = 1, #written do
-      sites:delete(written[i])
-    end
-    meta:delete("lock")
-    return nil, failure, failure_status
-  end
-
   local old = meta:get("version") or 0
   local status = {
     version = ver,
@@ -616,9 +631,30 @@ function _M.replace(doc)
     pushed_at = ngx.now(),
     cdn_id = cfg.cdn_id,
   }
-  meta:set("status", cjson.encode(status))
-  meta:set("prev_version", old)
-  meta:set("version", ver) -- the atomic flip
+  if not failure then put("status", cjson.encode(status)) end
+  if not failure then
+    local previous = meta:get("prev_version")
+    local ok, err = meta:safe_set("prev_version", old)
+    if ok then
+      ok, err = meta:safe_set("version", ver) -- the atomic flip
+      if not ok then
+        if previous then meta:safe_set("prev_version", previous)
+        else meta:delete("prev_version") end
+      end
+    end
+    if not ok then
+      failure = "publish version: " .. tostring(err)
+      failure_status = (err == "no memory") and 507 or 500
+    end
+  end
+  if failure then
+    for i = 1, #written do
+      sites:delete(written[i])
+    end
+    meta:delete("lock")
+    return nil, failure, failure_status
+  end
+  lru()
 
   -- Drop every table except the new one and the previous one.
   local keep_new, keep_old = prefix, "v" .. old .. ":"
@@ -636,12 +672,13 @@ end
 -- status returns the current table metadata (version 0 = never pushed,
 -- e.g. right after nginx started: the agent must push again).
 function _M.status()
-  local raw = meta:get("status")
+  local ver = meta:get("version")
+  local raw = ver and sites:get("v" .. ver .. ":status")
   local st = raw and cjson.decode(raw)
-  if type(st) ~= "table" then
-    st = { revision = "0", content_hash = "", site_count = 0 }
+  if type(st) ~= "table" or st.version ~= ver or not sites:get("v" .. ver .. ":cfg")
+      or meta:get("version") ~= ver then
+    return { version = 0, revision = "0", content_hash = "", site_count = 0 }
   end
-  st.version = meta:get("version") or 0
   return st
 end
 
@@ -701,16 +738,17 @@ end
 --   ids the tier listener serves (nil without any) }.
 local EMPTY_CONFIG = { allowed = {}, cdn_id = "", tag_ttl = _M.DEFAULT_TAG_TTL, platform_pages = {} }
 
+-- config returns the compiled settings and the exact version they belong to.
 function _M.config(version)
   local ver = version or meta:get("version")
+  local c = lru(ver)
   if not ver then
-    return EMPTY_CONFIG
+    return EMPTY_CONFIG, ver
   end
-  local c = lru()
   local ck = "c:" .. ver
-  local hit = c:get(ck)
+  local hit = c and c:get(ck)
   if hit then
-    return hit
+    return hit, ver
   end
   local raw = sites:get("v" .. ver .. ":cfg")
   local doc = raw and cjson.decode(raw)
@@ -742,15 +780,16 @@ function _M.config(version)
     cfg.tag_ttl = (tag_ttl and tag_ttl >= 1) and tag_ttl or _M.DEFAULT_TAG_TTL
     policy.prepare_config(cfg)
   end
-  c:set(ck, cfg)
-  return cfg
+  c = lru(ver)
+  if c and cfg ~= EMPTY_CONFIG then c:set(ck, cfg) end
+  return cfg, ver
 end
 
 -- site returns the decoded site with id from table version ver.
 function _M.site(ver, id)
-  local c = lru()
+  local c = lru(ver)
   local ck = "s:" .. ver .. ":" .. id
-  local s = c:get(ck)
+  local s = c and c:get(ck)
   if s then
     return s
   end
@@ -762,8 +801,11 @@ function _M.site(ver, id)
   if type(s) ~= "table" then
     return nil
   end
-  _M.prepare(s, _M.config(ver))
-  c:set(ck, s)
+  local cfg = _M.config(ver)
+  if cfg == EMPTY_CONFIG then return nil end
+  _M.prepare(s, cfg)
+  c = lru(ver)
+  if c then c:set(ck, s) end
   return s
 end
 
@@ -796,6 +838,7 @@ local ip_host = errorpages.ip_host
 
 function _M.lookup_host(host)
   local ver = meta:get("version")
+  lru()
   if not ver or not host or host == "" then
     return nil, ver
   end

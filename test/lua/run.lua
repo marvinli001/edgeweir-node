@@ -1430,3 +1430,5 @@ print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)
 end
+
+dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "") .. "store_generations.lua")
