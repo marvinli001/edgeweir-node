@@ -16,8 +16,8 @@ patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-nogroup.
 patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-upstream-proxy-protocol.patch
 patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-early-hints-ffi.patch
 for p in /build/patches/yajl-*.patch; do patch -d "$yajl" -p1 --no-backup-if-mismatch <"$p"; done
-patch -d "$modsecurity" -p1 --no-backup-if-mismatch </build/patches/modsecurity-request-body-phase.patch
-patch -d "$modsecurity_nginx" -p1 --no-backup-if-mismatch </build/patches/modsecurity-nginx-log-vars.patch
+patch -d "$modsecurity_nginx" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch </build/patches/modsecurity-nginx-log-vars.patch
+patch -d "$modsecurity_nginx" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch </build/patches/modsecurity-nginx-response-body-range.patch
 patch -d "$zstd_module" -p1 --no-backup-if-mismatch </build/patches/zstd-nginx-module-libs.patch
 
 while IFS='|' read -r name version spdx file phrase; do

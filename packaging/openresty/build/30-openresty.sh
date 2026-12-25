@@ -10,6 +10,10 @@
 # are linked with --with-ld-opt too, hence the separate pass for the
 # module without those archives.
 source /build/steps/common.sh
+case "${1:-}" in
+  ''|--module-only) ;;
+  *) printf 'unknown option %s\n' "$1" >&2; exit 2 ;;
+esac
 
 # OpenResty's configure adds -O2 in front (as in the official -V output);
 # nginx's own configure (module pass) does not.
@@ -29,6 +33,7 @@ common=(
   --without-http_auth_basic_module
 )
 
+if [ "${1:-}" != --module-only ]; then
 rm -rf "$prefix/nginx" "$prefix/luajit" "$prefix/lualib" "$prefix/bin" "$prefix/modules"
 (
   cd "$openresty"
@@ -45,7 +50,12 @@ rm -rf "$prefix/nginx" "$prefix/luajit" "$prefix/lualib" "$prefix/bin" "$prefix/
   make -j"$jobs"
   make install
 )
+fi
 (
+  "${CXX:-c++}" -std=c++17 -O2 -fPIC $harden $map \
+    -I"$modsec_dev/include" \
+    -c "$modsecurity_nginx/src/ngx_http_modsecurity_response_body.cc" \
+    -o "$modsecurity_nginx/src/ngx_http_modsecurity_response_body.o"
   rm -rf /build/nginx-modules
   cp -a "$nginx_src" /build/nginx-modules
   cd /build/nginx-modules

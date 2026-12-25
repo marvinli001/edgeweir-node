@@ -125,6 +125,7 @@ RUN JOBS=$OPENRESTY_JOBS /build/steps/20-modsecurity.sh
 COPY packaging/openresty/build/30-openresty.sh /build/steps/
 RUN JOBS=$OPENRESTY_JOBS /build/steps/30-openresty.sh
 COPY packaging/openresty/build/40-tree.sh /build/steps/
+COPY packaging/openresty/test/ /build/tests/
 RUN /build/steps/40-tree.sh
 # END openresty-build
 

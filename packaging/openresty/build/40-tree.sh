@@ -93,7 +93,7 @@ http {
         zstd_comp_level 3;
         location / { modsecurity on; return 200 "\$modsecurity_intervention \$modsecurity_triggered_rules\n"; }
         # The CRS blocks in the request body phase, with and without access to
-        # the body (patches/modsecurity-request-body-phase.patch).
+        # the body (upstream ModSecurity issue #2465).
         location /body { modsecurity on; content_by_lua_block { ngx.say("served") } }
         location /no-body {
             modsecurity on;
@@ -118,6 +118,9 @@ for _ in $(seq 50); do [ -e "$t/logs/nginx.pid" ] || break; sleep 0.1; done
 # payload is still blocked and the body is not inspected.
 [ "$crs_got" = "403 403 403 200 200" ] || { echo "CRS answers: $crs_got, want 403 403 403 200 200" >&2; exit 1; }
 echo "CRS blocks the query payload with and without request body access: $crs_got"
+python3 /build/tests/waf-native.py "$nginx" "$prefix/modules/ngx_http_modsecurity_module.so" \
+  --crs-dir "$share/crs" --unicode-map "$share/modsecurity/unicode.mapping"
+python3 /build/tests/waf-range.py "$nginx" "$prefix/modules/ngx_http_modsecurity_module.so"
 "$prefix/bin/resty" -e '
   local version = require("resty.openssl.version")
   assert(version.version_text:find("'"$(ver openssl)"'", 1, true), version.version_text)
@@ -139,9 +142,10 @@ rm -rf "$t"
   echo "license texts follow. Local changes: security fixes for YAJL taken from"
   echo "Fedora (CVE-2017-16516, CVE-2022-24795, CVE-2023-33460 and memory leaks),"
   echo "a backport of ModSecurity-nginx pull request #374"
-  echo "(\$modsecurity_intervention, \$modsecurity_triggered_rules) and a change to"
-  echo "libmodsecurity that runs the phase 2 rules when the request body is not"
-  echo "inspected (ModSecurity issue #2465)."
+  echo "(\$modsecurity_intervention, \$modsecurity_triggered_rules)."
+  echo "A local connector bridge retains Range only for transactions whose"
+  echo "rules explicitly disable response body inspection."
+  echo "The phase 2 request body access fix is included upstream in ModSecurity."
   echo
   while IFS='|' read -r name version spdx file phrase; do
     printf '  %-50s %-42s %s\n' "$name" "$version" "$spdx"

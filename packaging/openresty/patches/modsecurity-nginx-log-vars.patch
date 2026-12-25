@@ -1,10 +1,13 @@
 Expose $modsecurity_intervention and $modsecurity_triggered_rules.
 
 Backport of owasp-modsecurity/ModSecurity-nginx pull request #374 ("Add
-modsecurity log vars", module part) to v1.0.4. The rule ids come from
+modsecurity log vars", module part) to v1.0.6. The rule ids come from
 msc_get_rules_messages_rule_ids(), added to libmodsecurity in v3.0.17, so no
 log message is parsed and nothing about the request is written anywhere:
 the edge layer reads both variables in its log phase.
+
+v1.0.6 already records intervention_triggered on its enforcement paths.
+Keep those upstream assignments unchanged.
 
   $modsecurity_intervention      "1" once ModSecurity made a disruptive
                                  intervention (deny, redirect), else "0"
@@ -15,7 +18,7 @@ diff -ru a/src/ngx_http_modsecurity_module.c b/src/ngx_http_modsecurity_module.c
 --- a/src/ngx_http_modsecurity_module.c
 +++ b/src/ngx_http_modsecurity_module.c
 @@ -30,6 +30,11 @@
- #endif
+ #include <ngx_http.h>
  
  static ngx_int_t ngx_http_modsecurity_init(ngx_conf_t *cf);
 +static ngx_int_t ngx_http_modsecurity_add_variables(ngx_conf_t *cf);
@@ -27,7 +30,7 @@ diff -ru a/src/ngx_http_modsecurity_module.c b/src/ngx_http_modsecurity_module.c
  static char *ngx_http_modsecurity_init_main_conf(ngx_conf_t *cf, void *conf);
  static void *ngx_http_modsecurity_create_conf(ngx_conf_t *cf);
 @@ -38,6 +43,20 @@
- static void ngx_http_modsecurity_cleanup_rules(void *data);
+ #endif
  
  
 +static ngx_http_variable_t ngx_http_modsecurity_vars[] = {
@@ -47,15 +50,6 @@ diff -ru a/src/ngx_http_modsecurity_module.c b/src/ngx_http_modsecurity_module.c
  /*
   * PCRE malloc/free workaround, based on
   * https://github.com/openresty/lua-nginx-module/blob/master/src/ngx_http_lua_pcrefix.c
-@@ -160,6 +179,8 @@
-         return 0;
-     }
- 
-+    ctx->intervention_triggered = 1;
-+
-     log = intervention.log;
-     if (intervention.log == NULL) {
-         log = "(no log message was specified)";
 @@ -518,7 +539,7 @@
  
  
@@ -177,4 +171,4 @@ diff -ru a/src/ngx_http_modsecurity_module.c b/src/ngx_http_modsecurity_module.c
 +}
  
  
- static ngx_int_t
+ /*

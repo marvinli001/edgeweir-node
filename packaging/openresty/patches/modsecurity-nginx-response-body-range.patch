@@ -1,0 +1,103 @@
+Keep Range only when the transaction's own rules explicitly disable response
+body inspection. This is a local compatibility patch against connector 1.0.6
+and libmodsecurity 3.0.19, not an upstream security fix.
+
+Transaction::appendResponseBody() and processResponseBody() both consult
+m_rules->m_secResponseBodyAccess. The version pinned here has no response-body
+ctl override. Query the same public C++ properties through a small C bridge,
+without duplicating object layouts or changing the library ABI. Internal
+redirects retain the connector's rules_origin transaction replacement.
+
+All request phases, response header rules, logging, encoded-body handling and
+the upstream range protections for inspected responses remain unchanged.
+Only an explicit FalseConfigBoolean permits ranges. Unset remains protected.
+The normal build compiles the bridge with the matching private headers before
+the connector's configure pass.
+
+--- a/config
++++ b/config
+@@ -90,5 +90,8 @@
+ ngx_addon_name=ngx_http_modsecurity_module
+ 
++ngx_feature_libs="$ngx_feature_libs \
++    $ngx_addon_dir/src/ngx_http_modsecurity_response_body.o -lstdc++"
++
+ # We must place ngx_http_modsecurity_module after ngx_http_gzip_filter_module
+ # in load order list to be able to read response body before it gets compressed
+ # (for filter modules later initialization means earlier execution).
+--- /dev/null
++++ b/src/ngx_http_modsecurity_response_body.cc
+@@ -0,0 +1,13 @@
++#include <modsecurity/transaction.h>
++#include <modsecurity/rules_set.h>
++
++extern "C" int
++ngx_http_modsecurity_response_body_disabled(
++    const modsecurity::Transaction *transaction)
++{
++    return transaction != nullptr
++           && transaction->m_rules != nullptr
++           && transaction->m_rules->m_secResponseBodyAccess
++              == modsecurity::RulesSetProperties::FalseConfigBoolean;
++}
++
+--- a/src/ngx_http_modsecurity_common.h
++++ b/src/ngx_http_modsecurity_common.h
+@@ -36,5 +36,8 @@
+ #include <modsecurity/transaction.h>
+ 
++int ngx_http_modsecurity_response_body_disabled(
++    const Transaction *transaction);
++
+ 
+ /* #define MSC_USE_RULES_SET 1 */
+ 
+--- a/src/ngx_http_modsecurity_access.c
++++ b/src/ngx_http_modsecurity_access.c
+@@ -1048,8 +1048,10 @@
+          * client's range, so that the range filter, slice and the cache all
+          * answer with the complete response the library inspects.
+          */
+-        r->headers_in.range = NULL;
+-        r->headers_in.if_range = NULL;
++        if (!ngx_http_modsecurity_response_body_disabled(ctx->modsec_transaction)) {
++            r->headers_in.range = NULL;
++            r->headers_in.if_range = NULL;
++        }
+         if (ret != 1) {
+             return ngx_http_modsecurity_request_phase_failed(r, ctx,
+                                                              "request headers",
+--- a/src/ngx_http_modsecurity_header_filter.c
++++ b/src/ngx_http_modsecurity_header_filter.c
+@@ -994,7 +994,9 @@
+      * The macro also clears r->allow_ranges, so the range filter leaves the
+      * response alone even if the client's range is still set.
+      */
+-    ngx_http_clear_accept_ranges(r);
++    if (!ngx_http_modsecurity_response_body_disabled(ctx->modsec_transaction)) {
++        ngx_http_clear_accept_ranges(r);
++    }
+ 
+     ctx->processed = 1;
+ 
+--- a/tests/modsecurity-response-range.t
++++ b/tests/modsecurity-response-range.t
+@@ -196,4 +196,4 @@
+-# the connector cannot see SecResponseBodyAccess through the C API, so ranges
+-# are off in every location with modsecurity on
+-like(get_range('/bodyoff/file', '0-99'), qr/^HTTP\/1\.1 200/,
+-	'SecResponseBodyAccess Off: ranges off as well');
++# The local C++ bridge queries the transaction's own response-body setting.
++# Only explicit Off retains ranges; all inspected cases above stay protected.
++like(get_range('/bodyoff/file', '0-99'), qr/^HTTP\/1\.1 206/,
++	'SecResponseBodyAccess Off: ranges remain available');
+--- a/tests/test_request_phase_runtime.py
++++ b/tests/test_request_phase_runtime.py
+@@ -49,2 +49,7 @@
+ typedef struct { int unused; } Transaction;
++static int ngx_http_modsecurity_response_body_disabled(const Transaction *t)
++{
++    (void)t;
++    return 0;
++}
+ typedef struct { int unused; } ngx_sockaddr_t;
