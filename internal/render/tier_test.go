@@ -1,6 +1,7 @@
 package render
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -13,6 +14,62 @@ func tierPlan(listen, lower bool) *configir.Plan {
 		CertPath: "/p/conf/tier/node-0123456789abcdef.crt", KeyPath: "/p/conf/tier/node-0123456789abcdef.key",
 		CAPath: "/p/conf/tier/node-0123456789abcdef-ca.crt"}
 	return plan
+}
+
+func TestTierHotUpdateKeepsConfiguration(t *testing.T) {
+	for _, listen := range []bool{false, true} {
+		plan := tierPlan(listen, true)
+		plan.Tier.Clients = []string{"l1", "l2"}
+		plan.Sites = []configir.Site{{
+			ID: "site", Domains: []configir.Domain{{Name: "before.example"}},
+			Tier: []configir.TierPeer{{ID: "u1", Address: "192.0.2.1", Port: 8444, CDNID: configir.CDNID("u1")}},
+		}}
+		before, err := Render(params(), plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.Tier.Clients = []string{"l2"}
+		plan.Tier.Lower = false
+		plan.Tier.LatencyTargets = []configir.TierLatencyTarget{{ID: "origin", Host: "new.example", Port: 443}}
+		plan.Sites[0].Domains[0].Name = "after.example"
+		plan.Sites[0].Tier = nil
+		plan.Revision++
+		after, err := Render(params(), plan)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatalf("listen=%v: route, clients or site-only change changed nginx.conf: %v", listen, err)
+		}
+		plan.Tier.Listen = !listen
+		changed, err := Render(params(), plan)
+		if err != nil || bytes.Equal(after, changed) {
+			t.Fatalf("listen=%v: role change kept nginx.conf: %v", listen, err)
+		}
+	}
+}
+
+func TestTierLuaReleasePathRequiresReload(t *testing.T) {
+	plan := tierPlan(true, true)
+	p := params()
+	p.LuaDir = "/state/upgrades/releases/old/lua"
+	old, err := Render(p, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.LuaDir = "/state/upgrades/releases/new/lua"
+	next, err := Render(p, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ConfID(old) == ConfID(next) || bytes.Equal(old, next) {
+		t.Fatal("new release Lua path did not require a new worker configuration")
+	}
+	for _, line := range strings.Split(string(next), "\n") {
+		if strings.Contains(line, "lua_package_path") && !strings.Contains(line, p.LuaDir+"/?.lua") {
+			t.Fatalf("Lua package path still points at an old release: %s", line)
+		}
+	}
+	if strings.Contains(string(next), "/state/upgrades/releases/old/lua") {
+		t.Fatal("new configuration retains old Lua path")
+	}
 }
 
 // TestTierServers: the tier layer for lower tiers, the TLS tier listener

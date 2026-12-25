@@ -128,6 +128,9 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 		// converter (internal; not in the usage).
 		return mdconv.RunChild(args[1:], os.Stdin, stdout, stderr)
 	case "version", "--version", "-v":
+		if len(args) == 2 && args[0] == "version" && args[1] == "--runtime-requirements" {
+			return printRuntimeRequirements(stdout)
+		}
 		if len(args) == 2 && args[0] == "version" && args[1] == "--sidecar-capabilities" {
 			if !sidecar.CapabilityHandoffSupported() {
 				fmt.Fprintln(stderr, "sidecar capability handoff requires a Linux non-cgo build")
@@ -628,6 +631,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 	nodeLogs := nodelog.NewCollector(nodelog.Options{})
 	source := nodelog.SourceAgent
 	if supervised {
+		logGoMemoryBudget(log, "supervisor")
 		source = nodelog.SourceSupervisor
 	}
 	// Records of every level, kept until the console asks for them.
@@ -873,6 +877,8 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		"reload_timeout", resources.reload, "min_reload_interval", resources.interval,
 		"image_workers", resources.imageWorkers, "image_memory_mb", resources.imageMemoryMB,
 		"markdown_workers", resources.mdWorkers, "markdown_memory_mb", resources.mdMemoryMB)
+	logGoMemoryBudget(log, "agent")
+	logRuntimeRequirements(log)
 	log.Info("starting edgeweir-node", "version", version.Version, "commit", version.Commit,
 		"state_dir", state, "manage_nginx", *manage, "nginx_bin", *nginxBin, "nginx_prefix", prefix,
 		"control_socket", params.ControlSocket, "resolvers", strings.Join(rs, " "),

@@ -336,13 +336,15 @@ type Agent struct {
 	unreported   []*nodev1.ReportTaskResultRequest
 	conf         []byte // nginx.conf currently installed
 	tierRefresh  bool   // renewed tier certificate still needs activation
-	state        nodev1.ApplyState
-	message      string
-	dpHealthy    bool
-	lastBeat     heartbeat // for the supervisor (upgrades.go)
-	rejectedKey  string
-	rejectedAt   time.Time
-	lastRenew    time.Time
+	// An actual revocation fence restricted the restored LKG.
+	tierRestorePending bool
+	state              nodev1.ApplyState
+	message            string
+	dpHealthy          bool
+	lastBeat           heartbeat // for the supervisor (upgrades.go)
+	rejectedKey        string
+	rejectedAt         time.Time
+	lastRenew          time.Time
 	// Diagnostics (diag.go): heartbeats and the clock measured with them.
 	startedAt      time.Time
 	reportOK       time.Time
@@ -364,9 +366,13 @@ type Agent struct {
 
 	// Protected by activationMu, across revisions. Nonzero backoff means
 	// a reload may still complete after the previous file was restored.
-	reloadAfter   time.Time
-	reloadBackoff time.Duration
-	reloadTimer   *time.Timer
+	reloadAfter     time.Time
+	reloadBackoff   time.Duration
+	reloadTimer     *time.Timer
+	memoryReload    reloadMemoryState
+	tierFence       *tierClientFence
+	tierFenceLoaded bool
+	tierFenceDirty  bool
 
 	// Dynamic bans (bans.go). banMu serializes changes of the applied
 	// state and writes of bans to the data plane.
@@ -822,6 +828,11 @@ func (a *Agent) serveInitialConfig(ctx context.Context) {
 	switch {
 	case err == nil:
 		plan, perr := configir.Build(cfg, a.buildOptions())
+		tierRestorePending := false
+		var fenceErr error
+		if perr == nil {
+			plan, tierRestorePending, fenceErr = a.restoreTierClients(cfg, plan)
+		}
 		var certs certificateUse
 		if perr == nil {
 			// No console yet: S3 origins use the stored credentials.
@@ -841,11 +852,23 @@ func (a *Agent) serveInitialConfig(ctx context.Context) {
 			a.applied, a.appliedAt = cfg, time.Now()
 			a.state = nodev1.ApplyState_APPLY_STATE_APPLIED
 			a.message = fmt.Sprintf("restored last-known-good revision %d", cfg.GetRevision())
+			a.tierRestorePending = tierRestorePending
+			if tierRestorePending {
+				a.state = nodev1.ApplyState_APPLY_STATE_FAILED
+				a.message += "; tier inbound clients restricted by a revocation fence until the console confirms the current configuration"
+				if fenceErr != nil {
+					a.message = truncate(a.message + "; " + fenceErr.Error())
+				}
+			}
 			if w := certs.warnings(); len(w) > 0 {
 				a.message = truncate(a.message + "; " + strings.Join(w, "; "))
 			}
 			a.certUse = certs
 			a.mu.Unlock()
+			if tierRestorePending {
+				a.log.Warn("tier inbound clients restricted by a revocation fence",
+					"revision", cfg.GetRevision(), "err", fenceErr)
+			}
 			a.log.Info("serving last-known-good configuration", "revision", cfg.GetRevision(),
 				"content_hash", cfg.GetContentHash(), "file", file, "sites", len(plan.Sites),
 				nodelog.EventKey, nodelog.EventLastKnownGood)

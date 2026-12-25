@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -90,6 +91,7 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 	previousPlan := a.plan
 	previousTable := a.desired
 	previousL4 := a.desiredL4
+	healthyLKG := a.dpHealthy && a.applied != nil && previousPlan != nil && len(current) > 0
 	a.mu.Unlock()
 	running := a.engine.Running()
 	structural := !bytes.Equal(conf, current) || !running
@@ -103,10 +105,22 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 		confirmedLate = err == nil && st.ConfID == render.ConfID(conf)
 		structural = structural || !confirmedLate
 	}
-	if structural && !confirmedLate && !restoring && time.Now().Before(a.reloadAfter) {
+	memoryRecovery := !a.memoryReload.since.IsZero() && !healthyLKG && a.reloadBackoff == 0
+	if structural && running && !confirmedLate && !restoring && !memoryRecovery && time.Now().Before(a.reloadAfter) {
+		a.reportReloadMemoryDeferred(plan, time.Now())
 		a.scheduleReloadRetry()
 		return errReloadDeferred
 	}
+	if structural && !confirmedLate {
+		if err := a.guardReloadMemory(plan, "precheck", restoring); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		if errors.Is(resultErr, errReloadDeferred) {
+			a.cleanReloadCandidate(previousPlan)
+		}
+	}()
 	// The session ticket key files nginx.conf names, before `openresty -t`.
 	if err := a.writeTicketKeyFiles(plan); err != nil {
 		return err
@@ -183,6 +197,7 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 		if err := fsutil.WriteFileAtomic(next, conf, 0o644); err != nil {
 			return err
 		}
+		defer os.Remove(next)
 		tctx, cancel := context.WithTimeout(ctx, a.cfg.TestTimeout)
 		err := a.engine.Test(tctx, next)
 		if err != nil {
@@ -190,7 +205,9 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 		}
 		cancel()
 		if err != nil {
-			_ = os.Remove(next)
+			return err
+		}
+		if err := a.guardReloadMemory(plan, "activate", restoring); err != nil {
 			return err
 		}
 		if err := fsutil.Rename(next, a.cfg.ConfPath); err != nil {
@@ -269,6 +286,9 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 	// their intervals.
 	a.health.Update(plan)
 	a.triggerActiveHealth()
+	if structural {
+		a.reloadMemory().clear()
+	}
 	a.challengePushMu.Lock()
 	noPool := a.captchaID == ""
 	a.challengePushMu.Unlock()
@@ -529,6 +549,7 @@ func (a *Agent) dataPlaneLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			a.sampleReloadMemory(time.Now())
 			a.reconcileDataPlane(ctx)
 			a.reconcileBans(ctx)
 			a.reconcileChallenge(ctx)
@@ -682,7 +703,10 @@ func (a *Agent) getConfig(ctx context.Context, base uint64) (*nodev1.GetConfigRe
 func (a *Agent) consider(ctx context.Context, cfg *nodev1.NodeConfig) {
 	applied := a.appliedConfig()
 	sameCluster := applied != nil && a.baseRevision() != 0
-	if sameCluster && cfg.GetRevision() == applied.GetRevision() && cfg.GetContentHash() == applied.GetContentHash() {
+	a.mu.Lock()
+	tierRestorePending := a.tierRestorePending
+	a.mu.Unlock()
+	if !tierRestorePending && sameCluster && cfg.GetRevision() == applied.GetRevision() && cfg.GetContentHash() == applied.GetContentHash() {
 		a.mu.Lock()
 		refresh := a.tierRefresh
 		a.mu.Unlock()
@@ -713,6 +737,7 @@ func (a *Agent) consider(ctx context.Context, cfg *nodev1.NodeConfig) {
 func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 	a.mu.Lock()
 	previousPlan, previousConfig := a.plan, a.applied
+	previousCredentials := maps.Clone(a.creds)
 	a.mu.Unlock()
 	a.log.Info("applying configuration", "revision", cfg.GetRevision(), "content_hash", cfg.GetContentHash(), "sites", len(cfg.GetSites()))
 	plan, err := configir.Build(cfg, a.buildOptions())
@@ -765,21 +790,51 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 	for _, w := range plan.Warnings {
 		a.log.Warn("configuration warning", "revision", cfg.GetRevision(), "warning", w)
 	}
-	if err := a.applyPlan(ctx, plan); err != nil {
+	a.activationMu.Lock()
+	defer a.activationMu.Unlock()
+	if err := a.loadTierFence(); err != nil {
+		a.fail(cfg, key, errors.Join(err, a.revokeTierClients(plan)))
+		return
+	}
+	if a.tierFence != nil && cfg.GetRevision() < a.tierFence.Revision {
+		a.fail(cfg, key, fmt.Errorf("configuration revision %d predates tier revocation revision %d",
+			cfg.GetRevision(), a.tierFence.Revision))
+		return
+	}
+	if err := a.applyPlanLocked(ctx, plan, false); err != nil {
 		if errors.Is(err, errReloadDeferred) {
+			if previousConfig != nil {
+				if rerr := a.restoreReloadCredentials(previousCredentials); rerr != nil {
+					a.fail(cfg, key, rerr)
+				}
+				if err := a.pruneDeferredCredentials(previousConfig, cfg); err != nil {
+					a.log.Warn("cannot clean deferred candidate credentials; preserving stored LKG material", "err", err)
+				}
+			}
 			return
 		}
 		a.fail(cfg, key, err)
 		return
 	}
-	if err := a.lkg.Save(cfg); err != nil {
+	persistErr := a.lkg.Save(cfg)
+	if persistErr != nil {
+		persistErr = fmt.Errorf("cannot persist last-known-good configuration: %w", persistErr)
+	} else {
+		persistErr = a.confirmTierFence(cfg)
+	}
+	if persistErr != nil {
 		if previousPlan == nil {
 			previousPlan = configir.Bootstrap(a.cfg.DefaultPort)
 		}
 		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ReloadTimeout+a.cfg.PushTimeout+5*time.Second)
-		a.activationMu.Lock()
+		a.mu.Lock()
+		var clients []string
+		if a.desired != nil {
+			clients = a.desired.TierClients
+		}
+		previousPlan, _ = restrictTierClients(previousPlan, clients)
+		a.mu.Unlock()
 		restoreErr := a.applyPlanLocked(recovery, previousPlan, true)
-		a.activationMu.Unlock()
 		cancel()
 		if previousConfig != nil {
 			restoreErr = errors.Join(restoreErr, a.lkg.Save(previousConfig))
@@ -787,7 +842,7 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 		// Repeated disk failures must not briefly reactivate the rejected table on
 		// every watch/poll. Retry after the same cooldown as a rejected revision,
 		// or immediately when a new revision arrives.
-		a.fail(cfg, key, &permanentError{errors.Join(fmt.Errorf("cannot persist last-known-good configuration: %w", err), restoreErr)})
+		a.fail(cfg, key, &permanentError{errors.Join(persistErr, restoreErr)})
 		return
 	}
 	a.mu.Lock()
@@ -795,6 +850,7 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 	a.state = nodev1.ApplyState_APPLY_STATE_APPLIED
 	a.message = summarizeWarnings(plan.Warnings)
 	a.rejectedKey = ""
+	a.tierRestorePending = false
 	a.certUse = certs
 	a.mu.Unlock()
 	a.saveCertificateFailures(cfg, certs)

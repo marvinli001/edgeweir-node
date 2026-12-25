@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -63,6 +64,9 @@ func (a *Agent) tierFeatures() []string {
 // an identity (not enrolled) the node takes no part in the tiered cache:
 // its sites fetch from the origins.
 func (a *Agent) prepareTier(plan *configir.Plan) error {
+	if err := a.revokeTierClients(plan); err != nil {
+		return err
+	}
 	t := plan.Tier
 	if t == nil {
 		return nil
@@ -119,6 +123,98 @@ func (a *Agent) prepareTier(plan *configir.Plan) error {
 	return nil
 }
 
+// Revocations take effect on the live table even while a listener removal
+// waits for a reload. Only the intersection with the old grants is published.
+func (a *Agent) revokeTierClients(plan *configir.Plan) error {
+	a.mu.Lock()
+	current, table := a.plan, a.desired
+	if current == nil || current.Tier == nil || table == nil {
+		a.mu.Unlock()
+		if plan.Revision == 0 || a.tierFence == nil {
+			return nil
+		}
+		if plan.Revision > a.tierFence.Revision {
+			next := *a.tierFence
+			next.Revision, next.AcceptedRevision, next.AcceptedHash = plan.Revision, 0, ""
+			next.Clients = []string{}
+			for _, id := range a.tierFence.Clients {
+				if plan.Tier != nil && plan.Tier.Listen && slices.Contains(plan.Tier.Clients, id) {
+					next.Clients = append(next.Clients, id)
+				}
+			}
+			a.tierFence, a.tierFenceDirty = &next, true
+		}
+		return a.persistTierFence()
+	}
+	a.mu.Unlock()
+	loadErr := a.loadTierFence()
+	var clients []string
+	for _, id := range table.TierClients {
+		if plan.Tier != nil && plan.Tier.Listen && slices.Contains(plan.Tier.Clients, id) {
+			clients = append(clients, id)
+		}
+	}
+	if loadErr != nil {
+		clients = nil
+	}
+	fenceChanged := !slices.Equal(clients, table.TierClients)
+	if fenceChanged || loadErr != nil || a.tierFence != nil && plan.Revision > a.tierFence.Revision {
+		revision := plan.Revision
+		if a.tierFence != nil {
+			revision = max(revision, a.tierFence.Revision)
+		}
+		a.tierFence = &tierClientFence{
+			NodeID: a.selfID(), Clients: append([]string{}, clients...), Revision: revision,
+		}
+		a.tierFenceLoaded, a.tierFenceDirty = true, true
+	}
+	persistErr := a.persistTierFence()
+	if slices.Equal(clients, table.TierClients) {
+		return errors.Join(loadErr, persistErr)
+	}
+	nextTable, nextPlan, nextTier := *table, *current, *current.Tier
+	nextTable.TierClients, nextTier.Clients = clients, clients
+	// A revocation-only table is not the complete accepted configuration.
+	// Clearing its hash also makes reconciliation retry a failed push.
+	nextTable.ContentHash = ""
+	nextPlan.Tier = &nextTier
+	a.mu.Lock()
+	a.desired, a.plan = &nextTable, &nextPlan
+	a.mu.Unlock()
+	if !a.engine.Running() {
+		return errors.Join(loadErr, persistErr)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.PushTimeout)
+	defer cancel()
+	if err := a.pushWithRetry(ctx, &nextTable); err != nil {
+		a.setDataPlaneHealthy(false)
+		return errors.Join(loadErr, persistErr, fmt.Errorf("revoke tier clients before listener change: %w", err))
+	}
+	return errors.Join(loadErr, persistErr)
+}
+
+// Recovery can retain old listeners and routes, but cannot restore grants that
+// were already removed from the live desired table.
+func restrictTierClients(plan *configir.Plan, allowed []string) (*configir.Plan, bool) {
+	if plan == nil || plan.Tier == nil {
+		return plan, false
+	}
+	var clients []string
+	for _, id := range plan.Tier.Clients {
+		if slices.Contains(allowed, id) {
+			clients = append(clients, id)
+		}
+	}
+	if slices.Equal(clients, plan.Tier.Clients) {
+		return plan, false
+	}
+	next, tier := *plan, *plan.Tier
+	tier.Clients = clients
+	next.Tier = &tier
+	next.ContentHash = ""
+	return &next, true
+}
+
 // pruneTierFiles removes the copies of earlier certificates.
 func pruneTierFiles(dir string, keep ...string) {
 	entries, err := os.ReadDir(dir)
@@ -168,16 +264,16 @@ func (a *Agent) reapplyAfterRenewal(ctx context.Context) {
 // tierLatencies holds the latest measurement of each target.
 type tierLatencies struct {
 	mu      sync.Mutex
-	results map[string]*nodev1.TierLatency
+	results map[configir.TierLatencyTarget]*nodev1.TierLatency
 }
 
-func (l *tierLatencies) set(r *nodev1.TierLatency) {
+func (l *tierLatencies) set(target configir.TierLatencyTarget, r *nodev1.TierLatency) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.results == nil {
-		l.results = map[string]*nodev1.TierLatency{}
+		l.results = map[configir.TierLatencyTarget]*nodev1.TierLatency{}
 	}
-	l.results[r.GetTargetId()] = r
+	l.results[target] = r
 }
 
 // report returns the results of the targets still configured, measured in
@@ -187,7 +283,7 @@ func (l *tierLatencies) report(targets []configir.TierLatencyTarget, now time.Ti
 	defer l.mu.Unlock()
 	var out []*nodev1.TierLatency
 	for _, t := range targets {
-		r := l.results[t.ID]
+		r := l.results[t]
 		if r != nil && now.Sub(r.GetMeasuredAt().AsTime()) <= tierLatencyMaxAge {
 			out = append(out, r)
 		}
@@ -221,16 +317,20 @@ func (a *Agent) tierLatencyLoop(ctx context.Context) {
 }
 
 func (a *Agent) measureTierTargets(ctx context.Context, targets []configir.TierLatencyTarget) {
+	var next tierLatencies
 	sem := make(chan struct{}, tierLatencyParallel)
 	var wg sync.WaitGroup
 	for _, target := range targets {
 		sem <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-sem }()
-			a.tierLatency.set(measureTierTarget(ctx, a.originDialer(), target))
+			next.set(target, measureTierTarget(ctx, a.originDialer(), target))
 		})
 	}
 	wg.Wait()
+	a.tierLatency.mu.Lock()
+	a.tierLatency.results = next.results
+	a.tierLatency.mu.Unlock()
 }
 
 // originDialer resolves and connects like the origin layer would: the

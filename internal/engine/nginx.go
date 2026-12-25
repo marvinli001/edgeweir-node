@@ -157,6 +157,19 @@ func (n *Nginx) Running() bool {
 	return n.proc != nil
 }
 
+// ProcessID returns the managed master's PID, or zero when it is unknown.
+func (n *Nginx) ProcessID() int {
+	if !n.cfg.Managed {
+		return 0
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.proc == nil {
+		return 0
+	}
+	return n.proc.Pid
+}
+
 // Started receives a value every time the managed child (re)starts; the
 // agent re-pushes the site table then, because the shared dicts are empty.
 func (n *Nginx) Started() <-chan struct{} { return n.started }

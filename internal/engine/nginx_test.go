@@ -180,11 +180,29 @@ func TestUnmanagedReload(t *testing.T) {
 	if !n.Running() {
 		t.Fatal("unmanaged engine must report running")
 	}
+	if n.ProcessID() != 0 {
+		t.Fatal("unmanaged engine must not guess a master PID")
+	}
 	if err := n.Reload(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if lines(t, filepath.Join(dir, "reloads")) != 1 {
 		t.Fatal("-s reload not executed")
+	}
+}
+
+func TestProcessID(t *testing.T) {
+	n := New(Config{Managed: true})
+	if n.ProcessID() != 0 {
+		t.Fatal("unstarted engine has a PID")
+	}
+	n.proc = &os.Process{Pid: 42}
+	if n.ProcessID() != 42 {
+		t.Fatal("managed master PID was not returned")
+	}
+	n.proc = nil
+	if n.ProcessID() != 0 {
+		t.Fatal("stopped engine retained a PID")
 	}
 }
 
