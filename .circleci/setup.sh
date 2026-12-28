@@ -23,7 +23,7 @@ else
   fetch https://github.com/anchore/syft/releases/download/v1.52.0/syft_1.52.0_linux_amd64.tar.gz syft.tgz caeedb81fb0491615f1ebd1761e4145d41ee86dd2cc7bf80669f9f5ad9d6133d
 fi
 tar xzf "$tools/syft.tgz" -C "$tools" syft
-if [[ $CIRCLE_JOB != native ]]; then
+if [[ $CIRCLE_JOB = acceptance || $CIRCLE_JOB = publish ]]; then
   fetch https://go.dev/dl/go1.27.2.linux-amd64.tar.gz go.tgz ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5
   tar xzf "$tools/go.tgz" -C "$tools"
   fetch https://github.com/goreleaser/goreleaser/releases/download/v2.18.2/goreleaser_Linux_x86_64.tar.gz goreleaser.tgz 0a96edc9d9bc594e4a41cc4d59467c182062910ab24d9d1f6dd7b667d32606d3
