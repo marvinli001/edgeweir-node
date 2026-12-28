@@ -13,7 +13,7 @@ for arch in amd64 arm64; do
     test -s "$pkg-1.31.1.1-7.$rpm.rpm"
   done
   test -s "edgeweir-openresty_1.31.1.1-7_${arch}.sbom.json"
-  version=${CIRCLE_TAG:-$GITHUB_REF_NAME}
+  version=${RELEASE_TAG:-$GITHUB_REF_NAME}
   for file in "edgeweir-node_${version#v}_linux_$arch.tar.gz" \
     "edgeweir-node_${version#v}_$arch.deb" "edgeweir-node-${version#v}-1.$rpm.rpm"; do
     test -s "$file"

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export ARCH=$1 VERSION=${CIRCLE_TAG#v} COMMIT=$CIRCLE_SHA1
+export ARCH=$1 VERSION=${RELEASE_TAG#v} COMMIT=$RELEASE_SHA
 test "$(dpkg --print-architecture)" = "$ARCH"
 test "$(git rev-parse HEAD)" = "$COMMIT"
-test "$(git rev-parse "$CIRCLE_TAG^{commit}")" = "$COMMIT"
+test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$COMMIT"
 test -n "$IPINFO_TOKEN"
 python3 scripts/ci-verify.py circle >/dev/null
 export DATE=$(git log -1 --format=%cI) SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)

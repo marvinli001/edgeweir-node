@@ -73,7 +73,7 @@ jobs:
       - run:
           name: Build and test the native image and OpenResty packages
           no_output_timeout: 45m
-          command: bash .circleci/native.sh << parameters.arch >>
+          command: bash "$RELEASE_TOOLS/native.sh" << parameters.arch >>
       - persist_to_workspace:
           root: out
           paths:
@@ -90,7 +90,7 @@ jobs:
       - run:
           name: Assemble verified packages, obtain signatures and publish
           no_output_timeout: 40m
-          command: bash .circleci/publish.sh
+          command: bash "$RELEASE_TOOLS/publish.sh"
 
 workflows:
   verify:
@@ -107,7 +107,7 @@ workflows:
           arch: amd64
           filters: &release
             branches:
-              ignore: /.*/
+              only: /^ci\/release-v[0-9]+\.[0-9]+\.[0-9]+$/
             tags:
               only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
       - native:
