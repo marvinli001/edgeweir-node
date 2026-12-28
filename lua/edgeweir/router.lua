@@ -92,6 +92,7 @@
 -- client's (edgeweir.accesslogs).
 local store = require("edgeweir.store")
 local rules = require("edgeweir.rules")
+local cacheonly = require("edgeweir.cacheonly")
 local cachekey = require("edgeweir.cachekey")
 local purge = require("edgeweir.purge")
 local cachetags = require("edgeweir.cachetags")
@@ -222,6 +223,7 @@ end
 -- run_challenge answers with a challenge (rule_id: the rule that asked for
 -- it); failures fail closed (503).
 local function run_challenge(site, kind, level, rule_id)
+  if ngx.ctx.guard_id then return cacheonly.refuse() end
   local ok, err = pcall(challenge.respond, site, kind, level, rule_id)
   if not ok then
     ngx.log(ngx.ERR, "edgeweir: challenge failed site=", site.id, ": ", err)
@@ -384,7 +386,13 @@ local function route(site, pctx, headers, host, original_path, acme)
     var.edgeweir_cache_key = cachekey.build(site, req, epoch)
   end
   -- Sites with upper tiers fetch through them (edgeweir.tier).
-  if site.tier then
+  if ngx.ctx.guard_id then
+    if ngx.req.http_version() >= 2 and not var.http_content_length then
+      ngx.req.read_body()
+      if ngx.req.get_body_data() or ngx.req.get_body_file() then return cacheonly.refuse() end
+    end
+    ngx.ctx.guard_lookup = true
+  elseif site.tier then
     tier.route(site, var, host, path)
   end
   return true
@@ -524,6 +532,11 @@ local function access()
   -- "/x/..%2F.well-known/acme-challenge/t") skips nothing (edgeweir.uripath).
   local token = uripath.raw_path(var.request_uri or ""):match("^/%.well%-known/acme%-challenge/([A-Za-z0-9_-]+)$")
   if token then
+    local matched = store.lookup_host(host)
+    if matched and matched._guards then
+      ngx.ctx.edgeweir_site = matched
+      if not cacheonly.start(matched, headers, false, true) then return cacheonly.refuse() end
+    end
     for _, challenge in ipairs(store.config().http_challenges or {}) do
       if challenge.domain == host and challenge.token == token and challenge.expires_at > ngx.time() then
         ngx.header["Content-Type"] = "text/plain"
@@ -541,6 +554,10 @@ local function access()
   -- A site bound to other listener ports (edge-ports-v1) is unknown here;
   -- the origin's own HTTP-01 tokens still reach it on port 80.
   local unbound = site and not is_local and not store.serves_port(site, var.server_port) and not (acme and var.server_port == "80")
+  if unbound and site._guards and not cacheonly.start(site, headers, true, acme) then
+    ngx.ctx.edgeweir_site = site
+    return cacheonly.refuse()
+  end
   local handed = false
   if not site or unbound then
     -- From the table version the lookup used: no further shared dict read.
@@ -559,12 +576,15 @@ local function access()
 
   local ctx = ngx.ctx
   ctx.edgeweir_site = site
+  if site._guards and not cacheonly.start(site, headers, handed, acme) then
+    return cacheonly.refuse()
+  end
   -- How the site was found (edgeweir.policy: no HTTPS redirect for a host
   -- whose HTTPS handshake would not complete).
   ctx.edgeweir_found = found
   -- The client's headers, before rules change them (false: none of the
   -- recorded ones; the log phase never reads the request's own).
-  if not is_local and site.log_headers then ctx.edgeweir_log_headers = accesslogs.request_headers(headers, site.log_headers) or false end
+  if not ctx.guard_id and not is_local and site.log_headers then ctx.edgeweir_log_headers = accesslogs.request_headers(headers, site.log_headers) or false end
   if handed then
     local u = store.config().unknown
     ngx.ctx.edgeweir_default_certificate = u and u.default_certificate and u.unknown_host == "site" or false
@@ -640,7 +660,7 @@ local function access()
   -- once the bans, the client certificate and maintenance let the request
   -- through (the log phase reads the worker's cache for requests refused
   -- before); rules that read GeoIP look it up themselves (edgeweir.policy).
-  if not is_local and not site._geo then ctx.edgeweir_geo = geoip.lookup(var.remote_addr, true) or false end
+  if not ctx.guard_id and not is_local and not site._geo then ctx.edgeweir_geo = geoip.lookup(var.remote_addr, true) or false end
   var.edgeweir_site = site.id
   -- CC counts every request of the site (edgeweir.cc), clients by their
   -- IPv4 address or IPv6 /64; trusted proxies (the address of requests
@@ -673,13 +693,13 @@ local function access()
   end
   -- The AI crawler the request claims, verified once (ai-crawlers-v1):
   -- the access logs and statistics carry it, rules refusals included.
-  local crawler_ok, crawler_err = pcall(aicrawl.request, site)
+  local crawler_ok, crawler_err = pcall(aicrawl.request, site, ctx.guard_id ~= nil)
   if not crawler_ok then ngx.log(ngx.ERR, "edgeweir: AI crawler check failed site=", site.id, ": ", crawler_err) end
   -- Node extensions' access hooks (edgeweir.ext), before access control,
   -- rules and challenges: a verdict answers, an allow verdict skips Under
   -- Attack and CC challenges.
   local ext_allowed = false
-  if site._ext and not is_local then
+  if not ctx.guard_id and site._ext and not is_local then
     local r = ext.access(site, run_challenge, deny)
     if r == "allow" then
       ext_allowed = true
@@ -702,6 +722,9 @@ local function access()
   if cc_n and cc_on and not exempt and cc.check_ip(site, cc_addr, cc_n, cc_w, cc_now) then
     reasons.set("cc")
     return deny(ngx.HTTP_FORBIDDEN, "ip-banned", "banned")
+  end
+  if ctx.guard_id and (result or var.uri ~= original_path or var.args or policy.origin_header(pctx) ~= "") then
+    return cacheonly.refuse()
   end
   if result and not (is_local and not result.location) then
     if result.reason then reasons.set(result.reason, result.rule_id) end
@@ -753,7 +776,7 @@ local function access()
     -- Verified crawlers skip Under Attack and CC challenges (the site's
     -- allow_verified_bots, or an AI crawler the site allows), not a
     -- greylist entry's.
-    if level > 0 and (pass >= level or _M.verified_crawler(site) or aicrawl.allowed()) then
+    if level > 0 and (pass >= level or (not ctx.guard_id and _M.verified_crawler(site)) or aicrawl.allowed()) then
       level = 0
     end
     if glevel > level then
@@ -773,7 +796,7 @@ local function access()
   -- challenges, before the CRS, the cache and the origin.
   -- (The context keeps acme for a sidecar's fallthrough.)
   ctx.edgeweir_acme = acme
-  if site._ext and not is_local and ext.access_late(site, run_challenge, deny) then
+  if not ctx.guard_id and site._ext and not is_local and ext.access_late(site, run_challenge, deny) then
     return
   end
   return after_ext(site, pctx, host, original_path, acme)
@@ -821,6 +844,7 @@ function _M.access()
     end
   end
   if access() then
+    if ngx.ctx.guard_id and not ngx.ctx.guard_lookup then return cacheonly.refuse() end
     return proceed()
   end
 end
@@ -866,6 +890,14 @@ function _M.sidecar_log()
   return require("edgeweir.stats").log()
 end
 
+-- A transport error after a write is ambiguous, even for GET. Only the
+-- local backup after a failed connect or an explicit decline is safe.
+function _M.sidecar_can_resume(method, status, sent, committed)
+  if committed or not status or not sent then return false end
+  if status == "599" then return method == "GET" or method == "HEAD" end
+  return (status == "502, 599" or status == "504, 599") and sent:match("^0, %d+$") ~= nil
+end
+
 -- sidecar_fallthrough is the access phase of @ewx_<hex>_fallthrough: the
 -- sidecar could not be reached or answered 599. A fail-closed call ends
 -- with 502; otherwise the request goes on along the site's normal path
@@ -882,11 +914,13 @@ function _M.sidecar_fallthrough()
     if sub(name, 1, 15) == "x-edgeweir-ext-" then ngx.req.clear_header(name) end
   end
   local log = ctx.edgeweir_ext_log
-  if log then log["ext." .. sc.id .. ".verdict"] = "fallthrough" end
-  if sc.fail == "closed" then
+  if sc.fail == "closed" or not _M.sidecar_can_resume(ngx.req.get_method(), ngx.var.upstream_status,
+    ngx.var.upstream_bytes_sent, ngx.headers_sent) then
+    if log then log["ext." .. sc.id .. ".verdict"] = "unavailable" end
     reasons.set("extension", "ext:" .. sc.id)
     return deny(502, "extension", "extension unavailable")
   end
+  if log then log["ext." .. sc.id .. ".verdict"] = "fallthrough" end
   if after_ext(site, ctx.edgeweir_policy, ngx.var.host, ctx.edgeweir_original_path, ctx.edgeweir_acme) then
     return proceed()
   end
@@ -1115,6 +1149,13 @@ function _M.header_filter(waf_location)
   -- cache, slices and background updates included (subrequests share the
   -- main request's variables but not its ngx.ctx).
   local cs = var.upstream_cache_status
+  local guard_site = ngx.ctx.edgeweir_site
+  if guard_site and guard_site._guards then
+    ngx.ctx.guard_public = ngx.status == 200 and guard_site._guard_generation ~= nil
+      and var.upstream_http_x_edgeweir_public == guard_site._guard_generation
+  end
+  h["X-Edgeweir-Public"] = nil
+  if ngx.ctx.guard_id and not ngx.ctx.guard_lookup then return cacheonly.finish() end
   if var.edgeweir_local == "1" and (cs == nil or cs == "") then
     h["X-Edgeweir-Edge-Response"] = "1"
   end
@@ -1217,7 +1258,10 @@ function _M.header_filter(waf_location)
       if not aok then ngx.log(ngx.ERR, "edgeweir: AI crawl response failed site=", site.id, ": ", err) end
     end
     -- Node extensions' header filters and HTML injection (edgeweir.ext).
-    if site._ext then
+    if ngx.ctx.guard_id then
+      cacheonly.finish()
+      if ngx.status ~= 200 then return end
+    elseif site._ext then
       ext.header_filter(site)
     end
     -- The gRPC location compresses nothing.

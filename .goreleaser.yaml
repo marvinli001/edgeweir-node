@@ -3,9 +3,8 @@
 #   goreleaser check
 #   goreleaser release --snapshot --clean      # local, unsigned
 #
-# Releases (tags v*) run in .github/workflows/release.yml, which provides
-# the OIDC identity for cosign keyless signing and adds SLSA build
-# provenance attestations for every artifact.
+# CircleCI builds and publishes tags. The release.yml workflow supplies
+# the existing OIDC identity for keyless signing and acceptance attestations.
 #
 # Reproducibility: -trimpath, no local paths or build time in the binary
 # (the date is the commit date), and every file timestamp (binaries,

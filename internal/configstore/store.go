@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -49,7 +50,12 @@ func (s Store) Save(cfg *nodev1.NodeConfig) error {
 		return fmt.Errorf("marshal config: %w", err)
 	}
 	cur := filepath.Join(s.Dir, CurrentFile)
-	if old, err := os.ReadFile(cur); err == nil {
+	if slices.Contains(cfg.GetRequiredFeatures(), configir.FeatureExtensionsCacheOnly) {
+		// An older table may predate a marker still emitted by cached pages.
+		if err := fsutil.WriteFileAtomic(filepath.Join(s.Dir, PreviousFile), data, 0o600); err != nil {
+			return fmt.Errorf("write guarded backup: %w", err)
+		}
+	} else if old, err := os.ReadFile(cur); err == nil {
 		if err := fsutil.WriteFileAtomic(filepath.Join(s.Dir, PreviousFile), old, 0o600); err != nil {
 			return fmt.Errorf("write backup: %w", err)
 		}

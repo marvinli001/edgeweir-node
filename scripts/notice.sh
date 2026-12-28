@@ -71,11 +71,17 @@ conversion):
   dav1d ${dav1d}: BSD-2-Clause
   libyuv ${libyuv}: BSD-3-Clause, with the LibYuv Additional IP Rights Grant
 EOF
-	text "Go (standard library)" "$modcache/$(go list -m -f '{{.Path}}@{{.Version}}' golang.org/x/sys)/LICENSE"
+	text "Go (standard library)" "$(go env GOROOT)/LICENSE"
 	while read -r path version; do
-		for f in "$modcache/$path@$version"/{LICENSE,LICENSE.txt,LICENSE.md,COPYING,NOTICE,PATENTS}; do
-			[ -f "$f" ] && text "$path $version: $(basename "$f")" "$f"
+		# Module cache directories escape uppercase letters (!lowercase).
+		dir=$(go list -m -f '{{.Dir}}' "$path")
+		found=false
+		for f in "$dir"/{LICENSE,LICENSE.txt,LICENSE.md,COPYING,NOTICE,PATENTS}; do
+			[ -s "$f" ] || continue
+			case "${f##*/}" in LICENSE*|COPYING) found=true ;; esac
+			text "$path $version: $(basename "$f")" "$f"
 		done
+		$found || { echo "missing license for $path" >&2; exit 1; }
 	done <<<"$mods"
 	for lib in libwebp.LICENSE libwebp.PATENTS libavif.LICENSE aom.LICENSE aom.PATENTS dav1d.LICENSE libyuv.LICENSE libyuv.PATENTS; do
 		text "${lib%%.*}: ${lib#*.}" "packaging/licenses/$lib"

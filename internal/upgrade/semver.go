@@ -9,6 +9,8 @@ import (
 // see versionRE) by semantic versioning precedence: -1, 0 or 1. ok is false
 // when either is not such a version (a "dev" build): nothing is known then.
 func compareVersions(a, b string) (cmp int, ok bool) {
+	a, _, _ = strings.Cut(a, "+")
+	b, _, _ = strings.Cut(b, "+")
 	if !versionRE.MatchString(a) || !versionRE.MatchString(b) {
 		return 0, false
 	}

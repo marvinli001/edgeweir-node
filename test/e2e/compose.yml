@@ -57,6 +57,8 @@ services:
   node:
     build:
       context: ../..
+      args:
+        VERSION: ${E2E_NODE_VERSION:-dev}
     image: ${E2E_NODE_IMAGE:-edgeweir-node:e2e-smoke}
     depends_on:
       console:

@@ -56,7 +56,7 @@ func (m *Manifest) validateScope(data []byte) error {
 	for name, value := range members {
 		switch name {
 		case "format", "id", "version", "publisher", "name", "description", "license", "homepage", "requires",
-			"scope", "hooks", "capabilities", "config", "fields", "log_fields", "counters", "endpoints", "listeners",
+			"scope", "hooks", "capabilities", "cache_only", "config", "fields", "log_fields", "counters", "endpoints", "listeners",
 			"shared_dicts", "secret", "sidecar", "data":
 		default:
 			return fmt.Errorf("unknown member %q", name)

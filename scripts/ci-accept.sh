@@ -22,6 +22,8 @@ case "${1:-}" in
     make package-check
     ;;
   containers)
+    E2E_NODE_VERSION=${E2E_NODE_VERSION:-${VERSION:-$(git describe --tags --match 'v[0-9]*' --long --dirty)}}
+    export E2E_NODE_VERSION
     docker buildx bake -f test/e2e/compose.yml --set '*.context=.' --set node.args.OPENRESTY_JOBS=4 --load node console geoip
     E2E_SKIP_BUILD=1 E2E_STATS=1 make e2e
     ;;

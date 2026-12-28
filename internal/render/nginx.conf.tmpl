@@ -338,9 +338,15 @@ http {
     # a server answering 599 (the fallthrough) when nginx cannot reach it.
 {{- range .Sidecars }}
     upstream ewx_{{ .Sidecar.Hex }}_sidecar {
+{{- if $.PerSiteSidecars }}
+        server unix:{{ $.SidecarFallthroughSocket }};
+        balancer_by_lua_block {
+            require("edgeweir.ext").sidecar_peer("{{ .ID }}", "{{ $.SidecarFallthroughSocket }}")
+        }
+{{- else }}
         server unix:{{ .Sidecar.Socket }} max_fails=0;
         server unix:{{ $.SidecarFallthroughSocket }} backup;
-        keepalive 16;
+{{- end }}
     }
 {{- end }}
     server {
@@ -364,6 +370,9 @@ http {
             set $edgeweir_origin_layer "edgeweir_origin_verify";
             access_by_lua_block { require("edgeweir.ext").origin_access("{{ .ID }}") }
             proxy_pass http://$edgeweir_origin_layer;
+            proxy_hide_header X-Edgeweir-Public;
+            proxy_next_upstream off;
+            proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Buffering X-Accel-Charset;
             proxy_http_version 1.1;
             proxy_set_header Connection "";
             proxy_set_header Host $host;
@@ -876,7 +885,8 @@ http {
             access_by_lua_block { require("edgeweir.router").sidecar_access() }
             proxy_pass http://ewx_{{ .Sidecar.Hex }}_sidecar;
             proxy_http_version 1.1;
-            proxy_set_header Connection "";
+            proxy_set_header Connection close;
+            proxy_ignore_headers X-Accel-Redirect X-Accel-Expires X-Accel-Limit-Rate X-Accel-Buffering X-Accel-Charset;
             proxy_set_header Host $host;
             proxy_set_header X-Edgeweir-Ext-Site $edgeweir_site;
             proxy_set_header X-Edgeweir-Ext-Request-Id $edgeweir_request_id;

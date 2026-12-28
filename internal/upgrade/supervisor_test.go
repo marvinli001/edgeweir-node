@@ -363,6 +363,7 @@ func TestCompareVersions(t *testing.T) {
 		{"1.10.0", "1.9.9", 1, true},
 		{"2.0.0", "10.0.0", -1, true},
 		{"1.0.0-rc.1", "1.0.0", -1, true},
+		{"1.0.0-rc.1+g123", "1.0.0", -1, true},
 		{"1.0.0-rc.2", "1.0.0-rc.10", -1, true},
 		{"1.0.0-alpha", "1.0.0-1", 1, true},
 		{"1.0.0-rc.1", "1.0.0-rc.1.1", -1, true},
@@ -512,6 +513,12 @@ func TestRemoteEngine(t *testing.T) {
 	remote := NewRemoteEngine(Socket(opts.Trust.StateDir), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The first pid can appear before the supervisor consumes Started.
+	// A notification for that start must not satisfy the restart assertion.
+	wait(t, func() bool {
+		running, starts, err := client.EngineStatus(ctx)
+		return err == nil && running && starts == 1
+	})
 	go func() { _ = remote.Run(ctx) }()
 	if err := remote.Test(ctx, filepath.Join(opts.Trust.StateDir, "nginx.conf")); err != nil {
 		t.Fatal(err)

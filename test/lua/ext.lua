@@ -516,7 +516,9 @@ test("Lua API 2: secrets and sidecar verdicts", function()
   eq(ext.access_late(s, run_challenge, deny), true)
   eq(denied.status, 502)
   -- Ready: the request goes to the sidecar location with the headers.
-  ext.put_runtime({ secrets = { ["t-side"] = { current = ngx.encode_base64(key), previous = ngx.encode_base64("p") } }, sidecars = { ["t-side"] = true } })
+  ext.put_runtime({ sidecars = { ["t-side"] = "older-package" } })
+  eq(ext.sidecar_ready("t-side"), false)
+  ext.put_runtime({ secrets = { ["t-side"] = { current = ngx.encode_base64(key), previous = ngx.encode_base64("p") } }, sidecars = { ["t-side"] = SIDE.sha256 } })
   local entered
   local real = ext.sidecar_enter
   ext.sidecar_enter = function(_, v) entered = v; return "entered" end
@@ -526,6 +528,13 @@ test("Lua API 2: secrets and sidecar verdicts", function()
   eq(entered.fail, "open")
   eq(entered.headers["X-Edgeweir-Ext-Route"], "r1")
   eq(ngx.ctx.edgeweir_ext_counts["t-side.sidecar"], 1)
+  ext.put_runtime({ sidecars = { ["t-side|a"] = SIDE.sha256 .. "|/tmp/site-a" } })
+  eq(ext.sidecar_ready("t-side", "a"), true)
+  eq(ext.sidecar_ready("t-side", "b"), false)
+  eq(ext.sidecar_ready("t-side"), false)
+  ext.put_runtime({ sidecars = { ["t-side|b"] = SIDE.sha256 .. "|/tmp/site-b" } })
+  eq(ext.sidecar_ready("t-side", "a"), false)
+  eq(ext.sidecar_ready("t-side", "b"), true)
   -- Extensions the agent leaves out lose their secret.
   ext.put_runtime({ secrets = {}, sidecars = {} })
   eq(ngx.shared.edgeweir_meta:get("ext_secret|t-side"), nil)
@@ -777,19 +786,36 @@ test("body and secret access need their own declarations and body default remain
 end)
 
 test("listen always uses 1000ms even without http_client and faults never proxy", function()
-  local e, m = node(NODE_NOCAP.id)
-  for _, closed in ipairs({ false, true }) do
-    settings.by_id[NODE_NOCAP.id].closed = closed
-    m.on_listen = function(ew) ngx.advance(1); return ew.respond(200, "ok") end
-    eq(listen({}, NODE_NOCAP.id).status, 200)
-    m.on_listen = function(ew) ngx.advance(1.001); return ew.respond(200, "late") end
-    eq(listen({}, NODE_NOCAP.id).status, 503)
-    m.on_listen = function() error("server-private") end
-    local r = listen({}, NODE_NOCAP.id)
-    eq(r.status, 503); eq(table.concat(r.output):find("server-private", 1, true), nil)
-    eq(table.concat(r.messages):find("server-private", 1, true), nil)
+  -- Advance the hook's monotonic clock alongside the fake request clock.
+  local function upvalue(fn, name)
+    for i = 1, 255 do
+      local k, v = debug.getupvalue(fn, i)
+      if k == name then return v, i end
+      if not k then break end
+    end
+    error("missing clock dependency " .. name)
   end
-  eq(e.faults, 4)
+  local invoke = upvalue(ext.listen, "call")
+  local real, pos = upvalue(invoke, "wall")
+  local function timed()
+    local e, m = node(NODE_NOCAP.id)
+    for _, closed in ipairs({ false, true }) do
+      settings.by_id[NODE_NOCAP.id].closed = closed
+      m.on_listen = function(ew) ngx.advance(1); return ew.respond(200, "ok") end
+      eq(listen({}, NODE_NOCAP.id).status, 200)
+      m.on_listen = function(ew) ngx.advance(1.001); return ew.respond(200, "late") end
+      eq(listen({}, NODE_NOCAP.id).status, 503)
+      m.on_listen = function() error("server-private") end
+      local r = listen({}, NODE_NOCAP.id)
+      eq(r.status, 503); eq(table.concat(r.output):find("server-private", 1, true), nil)
+      eq(table.concat(r.messages):find("server-private", 1, true), nil)
+    end
+    eq(e.faults, 4)
+  end
+  debug.setupvalue(invoke, pos, function() return ngx.now() end)
+  local ok, err = pcall(timed)
+  debug.setupvalue(invoke, pos, real)
+  if not ok then error(err) end
 end)
 
 test("listen rejects absent responses and rechecks mutated status, body and unsafe headers", function()

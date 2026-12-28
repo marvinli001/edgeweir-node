@@ -99,3 +99,22 @@ func TestLoadFallsBackToBackup(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoConfig", err)
 	}
 }
+
+func TestGuardSurvivesCorruptCurrent(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if err := s.Save(cfg(t, 1, "a")); err != nil {
+		t.Fatal(err)
+	}
+	protected := cfg(t, 2, "a")
+	protected.RequiredFeatures = []string{configir.FeatureExtensionsCacheOnly}
+	protected.ContentHash, _ = configir.ContentHash(protected)
+	if err := s.Save(protected); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.Dir, CurrentFile)); err != nil {
+		t.Fatal(err)
+	}
+	if got, file, err := s.Load(); err != nil || file != PreviousFile || !proto.Equal(got, protected) {
+		t.Fatalf("lost guard on restart: %s %v", file, err)
+	}
+}

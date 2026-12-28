@@ -26,6 +26,8 @@ const FeatureExtensionsV2 = "extensions-v2"
 // FeatureExtensionsNode covers signed node hooks and independent HTTP listeners.
 const FeatureExtensionsNode = "extensions-node-v1"
 
+const FeatureExtensionsCacheOnly = "extensions-cache-only-v1"
+
 const FeatureExtensionsEarlyHints = "extensions-early-hints-v1"
 
 // Extension is an installed extension's active package and the operator's
@@ -63,6 +65,7 @@ type Extension struct {
 // ExtensionSidecar is what nginx.conf and the supervisor need of a
 // package's sidecar.
 type ExtensionSidecar struct {
+	BinaryDigest     [32]byte
 	Binary           string
 	Args             []string
 	Env              map[string]string
@@ -103,11 +106,12 @@ type ExtensionDataItem struct {
 }
 
 var (
-	extensionIDRE  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`)
-	extensionDict  = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
-	extensionField = regexp.MustCompile(`^ext\.[a-z][a-z0-9-]{1,38}[a-z0-9]\.[a-z][a-z0-9_]{0,31}$`)
-	extensionData  = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-	sha256Hex      = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	extensionIDRE   = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`)
+	extensionDict   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
+	extensionField  = regexp.MustCompile(`^ext\.[a-z][a-z0-9-]{1,38}[a-z0-9]\.[a-z][a-z0-9_]{0,31}$`)
+	extensionData   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	guardGeneration = regexp.MustCompile("^[0-9a-f]{32}$")
+	sha256Hex       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // ValidExtensionName reports whether s names an extension's rule field,
@@ -219,10 +223,92 @@ func buildExtensions(c *nodev1.NodeConfig) ([]Extension, error) {
 	return out, nil
 }
 
+// CheckGuardTransition rejects rollback to a table that would send an
+// already guarded host's old page requests to the origin.
+func CheckGuardTransition(old, next *Plan) error {
+	if old == nil {
+		return nil
+	}
+	markers := func(s *Site) []extension.Marker {
+		for _, x := range s.Extensions {
+			if x.ID == "_cache_only" {
+				var doc struct{ Records []extension.Marker }
+				_ = json.Unmarshal(x.Config, &doc) // canonical buildSiteExtensions output
+				for i := range doc.Records {
+					doc.Records[i].Header = strings.ToLower(doc.Records[i].Header)
+				}
+				return doc.Records
+			}
+		}
+		return nil
+	}
+	guarded := map[string][]extension.Marker{}
+	for i := range old.Sites {
+		site := &old.Sites[i]
+		if m := markers(site); len(m) != 0 {
+			if next.Revision < old.Revision {
+				return fmt.Errorf("%w: revision predates cache guards", ErrRejected)
+			}
+			for _, d := range site.Domains {
+				guarded[d.Name] = m
+			}
+		}
+	}
+	if len(guarded) == 0 {
+		return nil
+	}
+	for i := range next.Sites {
+		site := &next.Sites[i]
+		current := markers(site)
+		for _, d := range site.Domains {
+			for _, marker := range guarded[d.Name] {
+				if !slices.Contains(current, marker) {
+					return fmt.Errorf("%w: removed cache guard on site %s", ErrRejected, site.ID)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // buildSiteExtensions validates a site's extensions against the delivered ones.
 func buildSiteExtensions(s *nodev1.Site, exts []Extension) ([]SiteExtension, error) {
 	var out []SiteExtension
 	for _, e := range s.GetExtensions() {
+		if e.GetId() == "_cache_only" {
+			if len(e.GetData()) > 0 || slices.ContainsFunc(out, func(x SiteExtension) bool { return x.ID == e.GetId() }) {
+				return nil, fmt.Errorf("%w: repeated cache constraint or unexpected data", ErrRejected)
+			}
+			var doc struct {
+				Records []struct {
+					ID string `json:"id"`
+					extension.Marker
+					Generation string `json:"generation"`
+					Ready      bool   `json:"ready"`
+				} `json:"records"`
+			}
+			raw, ok := jsonObject(e.GetConfigJson())
+			if !ok || json.Unmarshal(raw, &doc) != nil || len(doc.Records) == 0 || len(doc.Records) > 8 {
+				return nil, fmt.Errorf("%w: invalid cache constraints", ErrRejected)
+			}
+			seen := map[string]bool{}
+			markers := map[extension.Marker]bool{}
+			for _, g := range doc.Records {
+				g.Header = strings.ToLower(g.Header)
+				if markers[g.Marker] {
+					return nil, fmt.Errorf("%w: conflicting cache markers", ErrRejected)
+				}
+				markers[g.Marker] = true
+				if !extensionIDRE.MatchString(g.ID) || seen[g.ID] || !g.Valid() || !guardGeneration.MatchString(g.Generation) {
+					return nil, fmt.Errorf("%w: invalid cache marker", ErrRejected)
+				}
+				seen[g.ID] = true
+			}
+			// Lua must see exactly the field names and values validated above.
+			raw, _ = json.Marshal(doc)
+			out = append(out, SiteExtension{ID: e.GetId(), Config: raw})
+			continue
+		}
 		index := slices.IndexFunc(exts, func(x Extension) bool { return x.ID == e.GetId() })
 		if index < 0 || exts[index].Scope == extension.ScopeNode ||
 			slices.ContainsFunc(out, func(x SiteExtension) bool { return x.ID == e.GetId() }) {

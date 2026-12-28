@@ -158,6 +158,13 @@ rm -rf "$t"
     echo
     cat "$file"
   done < <(licenses)
+  # Preserve individual attributions in addition to the bundle copyright.
+  for file in "$openresty"/bundle/*/{LICENSE*,LICENCE*,COPYING*,COPYRIGHT*,NOTICE*}; do
+    [ -f "$file" ] || continue
+    [ -s "$file" ] || exit 1
+    printf '\n%s\n\n' "${file#"$openresty"/}"
+    cat "$file"
+  done
 } >"$doc/NOTICE"
 
 python3 - "$lock" "$doc/edgeweir-openresty.cdx.json" "$openresty" "$modsecurity" <<'PY'

@@ -1,0 +1,121 @@
+version: 2.1
+executors:
+  linux:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large.gen2
+
+jobs:
+  acceptance:
+    executor: linux
+    steps:
+      - checkout:
+          method: full
+      - run: bash .circleci/setup.sh
+      - run:
+          name: Verify source, run complete acceptance and record immutable evidence
+          no_output_timeout: 90m
+          command: |
+            test "$(git rev-parse HEAD)" = "$CIRCLE_SHA1"
+            test "$CIRCLE_BRANCH" = master
+            test "$CIRCLE_PROJECT_USERNAME/$CIRCLE_PROJECT_REPONAME" = marvinli001/edgeweir-node
+            test "$(gh api user --jq .login)" = marvinli001
+            gh api "repos/marvinli001/edgeweir-node/statuses/$CIRCLE_SHA1" -f state=pending \
+              -f context=edgeweir/circleci-acceptance-v1 -f target_url="$CIRCLE_BUILD_URL"
+            python3 -m unittest discover -s tests/ci -p 'test_*.py'
+            python3 -u scripts/ci-verify.py run
+            python3 scripts/ci-verify.py publish
+      - run:
+          name: Report failed acceptance
+          when: on_fail
+          command: |
+            if [[ -n "${GH_TOKEN:-}" ]]; then
+              summary="CircleCI setup or acceptance failed"
+              receipt=.local/acceptance/receipt.json
+              if test -f "$receipt"; then
+                summary=$(jq -r '"CircleCI: " + .stages[-1].name + " exit " + (.stages[-1].exit_code|tostring)' "$receipt")
+              fi
+              gh api "repos/marvinli001/edgeweir-node/statuses/$CIRCLE_SHA1" -f state=failure -f description="$summary" \
+                -f context=edgeweir/circleci-acceptance-v1 -f target_url="$CIRCLE_BUILD_URL"
+            fi
+      - store_artifacts:
+          path: .local/acceptance/receipt.json
+          destination: acceptance/receipt.json
+      - store_artifacts:
+          path: .local/acceptance/checks.log
+          destination: acceptance/checks.log
+      - store_artifacts:
+          path: .local/acceptance/proto.log
+          destination: acceptance/proto.log
+      - store_artifacts:
+          path: .local/acceptance/lua.log
+          destination: acceptance/lua.log
+      - store_artifacts:
+          path: .local/acceptance/snapshot.log
+          destination: acceptance/snapshot.log
+      - store_artifacts:
+          path: .local/acceptance/containers.log
+          destination: acceptance/containers.log
+
+  native:
+    parameters:
+      arch:
+        type: string
+      size:
+        type: string
+    machine:
+      image: ubuntu-2404:current
+    resource_class: << parameters.size >>
+    steps:
+      - checkout:
+          method: full
+      - run: bash .circleci/setup.sh
+      - run:
+          name: Build and test the native image and OpenResty packages
+          no_output_timeout: 45m
+          command: bash .circleci/native.sh << parameters.arch >>
+      - persist_to_workspace:
+          root: out
+          paths:
+            - release-<< parameters.arch >>
+
+  publish:
+    executor: linux
+    steps:
+      - checkout:
+          method: full
+      - run: bash .circleci/setup.sh
+      - attach_workspace:
+          at: out
+      - run:
+          name: Assemble verified packages, obtain signatures and publish
+          no_output_timeout: 40m
+          command: bash .circleci/publish.sh
+
+workflows:
+  verify:
+    jobs:
+      - acceptance:
+          filters:
+            branches:
+              only: master
+  release:
+    jobs:
+      - native:
+          name: amd64
+          size: large.gen2
+          arch: amd64
+          filters: &release
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      - native:
+          name: arm64
+          size: arm.large.gen2
+          arch: arm64
+          filters: *release
+      - publish:
+          requires: [amd64, arm64]
+          serial-group: << pipeline.project.slug >>/release
+          filters: *release

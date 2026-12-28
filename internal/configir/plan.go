@@ -1046,6 +1046,11 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		if site.Extensions, err = buildSiteExtensions(s, p.Extensions); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
 		}
+		for _, x := range site.Extensions {
+			if x.ID == "_cache_only" && !slices.Contains(c.GetRequiredFeatures(), FeatureExtensionsCacheOnly) {
+				return nil, fmt.Errorf("%w: missing required feature %s", ErrRejected, FeatureExtensionsCacheOnly)
+			}
+		}
 		if tls := s.GetTls(); tls != nil {
 			if (tls.GetMinimumVersion() != "1.2" && tls.GetMinimumVersion() != "1.3") || (tls.GetCipherProfile() != "modern" && tls.GetCipherProfile() != "compatible") {
 				return nil, fmt.Errorf("%w: unsupported TLS policy", ErrRejected)
