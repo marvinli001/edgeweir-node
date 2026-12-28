@@ -102,6 +102,8 @@ func TestReloadMemoryAgentConvergesWithHeartbeats(t *testing.T) {
 				return status.GetAppliedRevision() == rev1 && status.GetState() == nodev1.ApplyState_APPLY_STATE_FAILED &&
 					strings.Contains(status.GetMessage(), "RAM guard")
 			})
+			// The heartbeat can arrive before the deferred .next cleanup has run.
+			agent.ConfigureReloadMemoryForTest(a, nil, false)
 			file, _ := os.ReadFile(cfg.ConfPath)
 			if !bytes.Equal(file, old) || dp.Table().Revision != rev1 {
 				t.Fatal("deferral replaced the live configuration")
