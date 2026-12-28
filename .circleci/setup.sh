@@ -2,6 +2,7 @@
 set -euo pipefail
 tools=$(mktemp -d)
 export RUNNER_TEMP="$tools" GITHUB_PATH="$tools/paths"
+ln -s /usr/bin/python3 "$tools/python3"
 export PATH="$tools:$tools/go/bin:$PATH"
 fetch() {
   curl -fsSL --retry 4 --retry-all-errors --connect-timeout 20 "$1" -o "$tools/$2"
@@ -33,4 +34,4 @@ if [[ $CIRCLE_JOB = acceptance ]]; then
   fetch https://github.com/bufbuild/buf/releases/download/v1.73.0/buf-Linux-x86_64 buf 8f2986298ad08f0cc1bf999b9797b7c383adf32d7edf0f73d6f1e1a701baeac1
   chmod +x "$tools/buf"
 fi
-printf 'export PATH=%q\n' "$PATH" >> "$BASH_ENV"
+printf 'export PATH=%q:$PATH\n' "$tools:$tools/go/bin" >> "$BASH_ENV"
