@@ -812,9 +812,12 @@ test("listen always uses 1000ms even without http_client and faults never proxy"
     end
     eq(e.faults, 4)
   end
+  -- Traces compiled before setupvalue can still call the original clock.
+  jit.flush()
   debug.setupvalue(invoke, pos, function() return ngx.now() end)
   local ok, err = pcall(timed)
   debug.setupvalue(invoke, pos, real)
+  jit.flush()
   if not ok then error(err) end
 end)
 
