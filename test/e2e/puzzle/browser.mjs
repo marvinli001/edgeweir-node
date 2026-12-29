@@ -141,27 +141,33 @@ try {
     await page.locator("#a").press("Enter");
     await page.getByText("origin a").waitFor();
     await ctx.clearCookies();
-    const disabled=await browser.newPage({javaScriptEnabled:false,locale:"zh-CN"});
+    const disabled=await browser.newPage({javaScriptEnabled:false,locale:"zh-CN",reducedMotion:"reduce"});
     await disabled.goto(a+"/start");
-    await disabled.locator("#fallback").click();
+    const fallback = disabled.getByRole("button", { name:"改用图片验证码" });
+    await fallback.waitFor({ state:"visible" });
+    assert(await fallback.isEnabled());
+    assert(await disabled.locator("#controls").isHidden());
+    await fallback.press("Enter");
     await disabled.locator("#a").fill("K7PXQ");
     await disabled.locator("#a").press("Enter");
     await disabled.getByText("origin a").waitFor();
     await disabled.close();
+    await page.bringToFront();
     const check=await page.goto(a+"/start");
     assert.equal(+check.headers()["x-test-failures"],["slider","click","rotate"].indexOf(kind)+1);
     console.log(kind,"refresh, touch, wrong, keyboard, cross-node, cross-site, replay, rotation, expiry, rollback and no-JS image OK");
   }
   configure("rotate",0,"k","pow_high");
-  const manual=await browser.newPage({javaScriptEnabled:false});
+  const manual=await browser.newPage({javaScriptEnabled:false,reducedMotion:"reduce"});
   await manual.goto(b+"/start");
   const angle=target(await manual.locator("[name=t]").inputValue())[0];
   await manual.locator("#manual").fill(String(angle));
   await manual.locator("#manual").press("Enter");
   await manual.getByText("origin b").waitFor();
   await manual.close();
+  await page.bringToFront();
   await page.goto(a+"/start");
-  await page.locator("#fallback").click();
+  await page.locator("#fallback").tap();
   await page.getByText("origin a").waitFor();
   execFileSync("docker",["restart","-t","1",process.argv[2]+"-b"]);
   // Docker may allocate a different ephemeral port on restart.
