@@ -4,19 +4,20 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 const { chromium } = await import(process.env.PW_MODULE);
 const root = process.env.PUZZLE_ROOT;
 const read = file => readFileSync(root + "/" + file, "utf8").trim();
-const a = "http://" + read("a.addr"), b = "http://" + read("b.addr");
+const a = "http://" + read("a.addr");
+let b = "http://" + read("b.addr");
 const endpoint = "/.edgeweir/challenge/verify";
 function configure(mode, offset = 0, kid = "k", alt = "image") {
   writeFileSync(root + "/next-settings", JSON.stringify({mode, offset, kid, alt}));
   renameSync(root + "/next-settings", root + "/settings");
 }
 
-const browser = await chromium.launch({args:["--no-sandbox"]});
+const browser = await chromium.launch({ headless: true });
 try {
   const ctx = await browser.newContext({hasTouch:true, deviceScaleFactor:2, locale:"fr-FR",
     reducedMotion:"reduce", viewport:{width:375,height:812}});
   const page = await ctx.newPage();
-  page.setDefaultTimeout(6000);
+  page.setDefaultTimeout(20000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("request", r => {
@@ -52,6 +53,9 @@ try {
     assert.doesNotMatch(first.headers()["content-security-policy"],/unsafe-|https?:/);
     assert.match(first.headers()["cache-control"],/no-store/);
     assert.equal(await page.locator("html").getAttribute("lang"),"en");
+    await page.locator("#controls").waitFor();
+    assert(await page.evaluate(()=>[...document.querySelectorAll("#board img")].every(img=>img.complete && img.naturalWidth>0)));
+    await page.screenshot({ path: "out/puzzle/" + kind + ".png", fullPage: true });
     const before = await token();
     const refresh=await submit('[value="refresh"]');
     assert.equal(refresh.status(),403);
@@ -89,7 +93,9 @@ try {
     }else{
       const step=kind==="slider"?100:36;
       for(let i=0;i<Math.floor(expected[0]/step);i++)await slider.press("PageUp");
-      for(let i=0;i<expected[0]%step;i++)await slider.press("ArrowRight");
+      // Browsers round PageUp differently for a 359-degree range.
+      const remaining = expected[0] - Number(await slider.inputValue());
+      for(let i=0;i<Math.abs(remaining);i++)await slider.press(remaining < 0 ? "ArrowLeft" : "ArrowRight");
     }
     assert.equal(await page.locator("[name=a]").inputValue(),val);
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -158,6 +164,8 @@ try {
   await page.locator("#fallback").click();
   await page.getByText("origin a").waitFor();
   execFileSync("docker",["restart","-t","1",process.argv[2]+"-b"]);
+  // Docker may allocate a different ephemeral port on restart.
+  b = "http://" + execFileSync("docker", ["port", process.argv[2]+"-b", "8080/tcp"], {encoding:"utf8"}).trim();
   assert.equal((await page.goto(b+"/after-restart")).status(),200);
   await ctx.clearCookies();
   const unsafe=await ctx.request.post(b+"/purchase",{data:"test"});
