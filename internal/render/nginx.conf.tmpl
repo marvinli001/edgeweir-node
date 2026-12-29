@@ -805,6 +805,11 @@ http {
         # edgeweir.router sends their requests here at the end of its access
         # phase, before the cache lookup, so cache hits are inspected too.
         location @edgeweir_waf_{{ . }} {
+{{- if $.StreamModes }}
+            # Native intervention errors include matched body values even
+            # with nolog. Keep rule IDs and verdicts in the stats handler.
+            error_log stderr crit;
+{{- end }}
             modsecurity on;
 {{- if . }}
             modsecurity_rules 'SecRequestBodyLimit {{ . }}';

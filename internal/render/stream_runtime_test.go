@@ -4,6 +4,7 @@ package render
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -177,18 +178,30 @@ func TestLiveStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := "env LUA_PATH;\nenv LUA_CPATH;\n" + string(conf)
+	// The ordinary proxy can flush small writes too. Identify the actual
+	// location independently of timing, without changing its buffering.
+	config = strings.ReplaceAll(config, "proxy_ignore_client_abort off;", "proxy_ignore_client_abort off; add_header X-Fixture-Stream yes always;")
 	config = strings.ReplaceAll(config, fmt.Sprintf("listen %d", port), fmt.Sprintf("listen 127.0.0.1:%d", port))
 	if err := os.WriteFile(root+"/nginx.conf", []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Getenv("NGINX_BIN"), "-p", root+"/", "-c", root+"/nginx.conf", "-g", "daemon off;")
-	cmd.Stderr = os.Stderr
+	var logs bytes.Buffer
+	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
 		cmd.Process.Signal(syscall.SIGTERM)
 		cmd.Wait()
+		if strings.Contains(logs.String(), "blocked-input") {
+			t.Error("WAF request body leaked to the error log")
+		}
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, "stream mode=") || t.Failed() && !strings.Contains(line, "blocked-input") {
+				t.Log(line)
+			}
+		}
 	}()
 	control := dataplane.NewClient(p.ControlSocket)
 	ctx := context.Background()
@@ -281,8 +294,8 @@ func TestLiveStream(t *testing.T) {
 			t.Fatal("missing EOF")
 		}
 		t.Logf("stream=%v sent=%v received=%v", enabled, sent, got)
-		if !enabled && got[0] < sent[1] {
-			t.Error("disabled policy still streams")
+		if (resp.Header.Get("X-Fixture-Stream") != "") != enabled {
+			t.Errorf("unexpected streaming location, enabled=%v", enabled)
 		}
 		if enabled && (got[0] >= sent[1] || got[8] >= sent[9]) {
 			t.Error("events buffered")
