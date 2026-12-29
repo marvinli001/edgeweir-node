@@ -30,6 +30,7 @@ var (
 	statsDevices           = setOf("desktop", "mobile", "tablet", "crawler", "other")
 	statsHTTPVersions      = setOf("1.0", "1.1", "2", "3", "other")
 	statsTLSVersions       = setOf("1.2", "1.3", "none", "other")
+	statsJA3States         = setOf("present", "notApplicable", "unsupported", "incomplete", "disabled")
 	statsBlockReasons      = setOf(dataplane.BlockReasons...)
 	statsChallengeOutcomes = challengeOutcomeKeys()
 
@@ -167,6 +168,16 @@ func statsOrigins(in map[string]dataplane.OriginCount) []*nodev1.OriginCounter {
 
 // applyDimensions sets the dimensions of m on out (MinuteStats 14-24 and 26).
 func applyDimensions(out *nodev1.MinuteStats, m dataplane.MinuteStats) {
+	out.Ja3States = statsKeyed(m.JA3States, statsJA3States)
+	if present := out.Ja3States["present"]; present > 0 {
+		valid := make(map[string]uint64)
+		for digest, n := range m.TopJA3 {
+			if n > 0 && n <= present && dataplane.ValidJA3(digest) {
+				valid[digest] = n
+			}
+		}
+		out.TopJa3 = topCounters(valid)
+	}
 	out.Countries = statsCountries(m.Countries)
 	out.Asns = statsASNs(m.ASNs)
 	out.Referers = statsReferers(m.Referers)

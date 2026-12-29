@@ -242,6 +242,7 @@ function M.log(waf_ids, waf_blocked, site_id, geo, tap_only)
   local n = dict:llen("pending") or 0
   if n >= MAX_PENDING then dict:incr("dropped", 1, 0); return end
   entry.sample_rate = rate
+  if site.log_ja3 then entry.ja3, entry.ja3_state = require("edgeweir.ja3").value(site) end
   entry.ja4 = site.protection and site.protection.log_ja4 and clean(require("edgeweir.ja4").value(), 64) or nil
   entry.waf_rule_ids = waf_ids and #waf_ids > 0 and setmetatable(waf_ids, json.array_mt) or nil
   entry.waf_blocked = waf_blocked or nil

@@ -18,13 +18,15 @@ import (
 func TestStatsRetryAndRestartUseDurableSequences(t *testing.T) {
 	e := startEnrolled(t, "stats-retry", nil, demoSite("site-a", "site-a.test"))
 	e.console.FailStatsAcknowledgements(1)
-	e.dp.AddStats(dataplane.MinuteStats{Minute: time.Now().Add(-time.Minute).Unix(), SiteID: "site-a", Requests: 7, TopURLs: map[string]uint64{"/test": 7}})
+	e.dp.AddStats(dataplane.MinuteStats{Minute: time.Now().Add(-time.Minute).Unix(), SiteID: "site-a", Requests: 7, TopURLs: map[string]uint64{"/test": 7},
+		TopJA3: map[string]uint64{"ada70206e40642a3e4461f35503241d5": 5, "invalid": 1}, JA3States: map[string]uint64{"present": 5, "notApplicable": 2}})
 	eventually(t, "retry acknowledged", func() bool { return len(e.console.StatsSequences()) >= 2 })
 	sequences := e.console.StatsSequences()
 	if sequences[0] != sequences[1] {
 		t.Fatalf("retry changed sequence: %v", sequences)
 	}
-	if stats := e.console.Stats(); len(stats) != 1 || stats[0].Requests != 7 || len(stats[0].TopUrls) != 1 {
+	if stats := e.console.Stats(); len(stats) != 1 || stats[0].Requests != 7 || len(stats[0].TopUrls) != 1 ||
+		len(stats[0].TopJa3) != 1 || stats[0].TopJa3[0].Count != 5 || stats[0].Ja3States["notApplicable"] != 2 {
 		t.Fatalf("retry double counted: %v", stats)
 	}
 	e.stop()

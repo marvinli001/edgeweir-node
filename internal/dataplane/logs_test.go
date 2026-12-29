@@ -16,7 +16,7 @@ func TestDrainLogsCarriesG16Fields(t *testing.T) {
 	srv := fakedataplane.Start(t)
 	c := dataplane.NewClient(srv.Socket)
 	srv.AddLogEntry(map[string]any{
-		"site_id": "s1", "time": 1800000000.25, "path": "/a", "status": 403, "sample_rate": 10000,
+		"site_id": "s1", "ja3": "ada70206e40642a3e4461f35503241d5", "ja3_state": "present", "time": 1800000000.25, "path": "/a", "status": 403, "sample_rate": 10000,
 		"user_agent": "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0",
 		"referer":    "https://ref.test/page", "http_version": "2", "scheme": "https",
 		"country": "NZ", "asn": 64512, "as_name": "Synthetic AS64512",
@@ -26,7 +26,7 @@ func TestDrainLogsCarriesG16Fields(t *testing.T) {
 		"query": "a=1&b=2", "headers": map[string]any{"x-trace-id": "trace-1", "accept-language": "en, de"}, "peer_ip": "10.0.0.9",
 	})
 	srv.AddLogEntry(map[string]any{
-		"site_id": "s1", "time": 1800000001, "path": "/b", "status": 200,
+		"site_id": "s1", "time": 1800000001, "ja3_state": "present", "ja3": "invalid", "path": "/b", "status": 200,
 		"user_agent": strings.Repeat("u", 600) + "\x1b[31m", "referer": "https://ref.test/p?token=secret#frag",
 		"http_version": "0.9", "scheme": "ftp", "country": "nz", "asn": 0, "as_name": "orphan",
 		"upstream_status": 999, "upstream_ms": 100000000, "request_bytes": 1 << 60,
@@ -43,7 +43,8 @@ func TestDrainLogsCarriesG16Fields(t *testing.T) {
 		t.Fatalf("DrainLogs = %v, %v", logs, err)
 	}
 	a := logs[0]
-	if a.GetUserAgent() != "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0" || a.GetReferer() != "https://ref.test/page" ||
+	if a.GetJa3() != "ada70206e40642a3e4461f35503241d5" || a.GetJa3State() != "present" ||
+		a.GetUserAgent() != "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0" || a.GetReferer() != "https://ref.test/page" ||
 		a.GetHttpVersion() != "2" || a.GetScheme() != "https" || a.GetCountry() != "NZ" || a.GetAsn() != 64512 ||
 		a.GetAsName() != "Synthetic AS64512" || a.GetUpstreamAddr() != "10.0.0.5:8080" || a.GetUpstreamStatus() != 200 ||
 		a.GetUpstreamMs() != 34 || a.GetRequestBytes() != 321 || a.GetContentType() != "text/html" || a.GetTlsVersion() != "1.3" ||
@@ -52,6 +53,9 @@ func TestDrainLogsCarriesG16Fields(t *testing.T) {
 		t.Fatalf("line = %v", a)
 	}
 	b := logs[1]
+	if b.Ja3 != "" || b.Ja3State != "incomplete" {
+		t.Fatal("malformed fingerprint escaped")
+	}
 	if len(b.GetUserAgent()) != 512 || strings.ContainsRune(b.GetUserAgent(), 0x1b) {
 		t.Errorf("user agent not bounded: %d", len(b.GetUserAgent()))
 	}

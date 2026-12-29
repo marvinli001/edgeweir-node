@@ -180,7 +180,13 @@ function _M.log(waf_location)
   dict:incr(p .. "req", 1, 0, TTL)
   local out = tonumber(var.bytes_sent)
   local path = accesslogs.path(ctx, var)
-  top.log(site, minute, path, var.remote_addr, _M.dimensions(var, geo, out or 0))
+  local dimensions = _M.dimensions(var, geo, out or 0)
+  if ctx_site and ctx_site.id == site and ctx_site.aggregate_ja3 then
+    local digest, state = require("edgeweir.ja3").value(ctx_site)
+    dimensions.ja3 = digest
+    dict:incr(p .. "j" .. state, 1, 0, TTL)
+  end
+  top.log(site, minute, path, var.remote_addr, dimensions)
   if crawler then
     local clean = path and path:match("^[^?#]*")
     top.crawler(site, minute, crawler.id, crawler.verification, ngx.status, out or 0,
@@ -447,6 +453,10 @@ function _M.drain(now)
           b.bytes_sent = b.bytes_sent + v
         elseif metric == "in" then
           b.bytes_received = b.bytes_received + v
+        elseif sub(metric, 1, 1) == "j" then
+          local state = sub(metric, 2)
+          b.ja3_states = b.ja3_states or {}
+          b.ja3_states[state] = (b.ja3_states[state] or 0) + v
         elseif metric == "hit" then
           b.cache_hits = b.cache_hits + v
         elseif metric == "miss" then
@@ -493,12 +503,19 @@ function _M.drain(now)
     bucket.top_urls = bucket.top_urls or {}; bucket.top_ips = bucket.top_ips or {}
     for value, count in pairs(record.urls or {}) do bucket.top_urls[value] = (bucket.top_urls[value] or 0) + count end
     for value, count in pairs(record.ips or {}) do bucket.top_ips[value] = (bucket.top_ips[value] or 0) + count end
+    if record.ja3 then
+      local into = bucket.top_ja3 or {}
+      for digest, n in pairs(record.ja3) do
+        if require("edgeweir.ja3").valid(digest) then into[digest] = (into[digest] or 0) + count(n) end
+      end
+      bucket.top_ja3 = into
+    end
     merge_dimensions(bucket, record)
   end
   -- Rule counters only where a rule matched; the Top-K summaries always.
-  local limits = { waf_rules = _M.MAX_WAF_RULES, logged_rules = _M.MAX_LOGGED_RULES }
+  local limits = { top_ja3 = _M.MAX_TOP_DIMENSIONS, waf_rules = _M.MAX_WAF_RULES, logged_rules = _M.MAX_LOGGED_RULES }
   for _, bucket in ipairs(list) do
-    for _, field in ipairs({"top_urls", "top_ips", "waf_rules", "logged_rules"}) do
+    for _, field in ipairs({"top_urls", "top_ips", "top_ja3", "waf_rules", "logged_rules"}) do
       if not limits[field] or bucket[field] then
         local limit = limits[field] or 50
         local sorted = {}; for value,count in pairs(bucket[field] or {}) do sorted[#sorted+1] = {value=value,count=count} end

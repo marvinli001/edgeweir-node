@@ -35,6 +35,7 @@ local hello = require("ngx.ssl.clienthello")
 local resty_sha256 = require("resty.sha256")
 local store = require("edgeweir.store")
 local policy = require("edgeweir.policy")
+local ja3 = require("edgeweir.ja3")
 local ja4 = require("edgeweir.ja4")
 local probehealth = require("edgeweir.probehealth")
 local lrucache = require("resty.lrucache")
@@ -207,6 +208,7 @@ function _M.client_hello()
     ngx.log(ngx.ERR, "edgeweir: cannot set the TLS session context of site ", site.id, ": ", err)
     return ngx.exit(ngx.ERROR)
   end
+  if site.collect_ja3 then ja3.client_hello(site) end
   -- JA4 only for sites that read it; never fails the handshake.
   if site._ja4 then
     local jok, jerr = pcall(ja4.client_hello)

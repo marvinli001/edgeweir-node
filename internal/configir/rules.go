@@ -41,7 +41,7 @@ var requestOnlyFields = map[string]bool{
 // may call them.
 var bodyFunctions = map[string]bool{"form_value": true, "json_value": true}
 
-var fieldTypes = map[string]string{"http.host": "string", "http.request.method": "string", "http.request.uri.path": "string", "http.request.uri.query": "string", "http.request.uri": "string", "http.response.code": "number", "ip.src": "ip", "ssl": "boolean", "ip.geoip.country": "string", "ip.geoip.subdivision": "string", "ip.geoip.asnum": "number", "tls.ja4": "string",
+var fieldTypes = map[string]string{"http.host": "string", "http.request.method": "string", "http.request.uri.path": "string", "http.request.uri.query": "string", "http.request.uri": "string", "http.response.code": "number", "ip.src": "ip", "ssl": "boolean", "ip.geoip.country": "string", "ip.geoip.subdivision": "string", "ip.geoip.asnum": "number", "tls.ja4": "string", "tls.ja3": "string",
 	// rules-v2: scheme://host followed by the request URI as received; the
 	// lowercase extension of the last path segment; the lowercase media type
 	// of the response's Content-Type without parameters.
@@ -1020,7 +1020,7 @@ func validAction(a *nodev1.RuleAction, phase string, features []string, platform
 	case "config":
 		return validConfigAction(a, phase)
 	case "rate_limit":
-		return (a.StatusCode == 403 || a.StatusCode == 429) && phase == "ratelimit" && a.Limit >= 1 && a.Limit <= 100000 && a.WindowSeconds >= 1 && a.WindowSeconds <= 3600 && (a.Key == "ip.src" || a.Key == "http.host" || a.Key == "tls.ja4" || (strings.HasPrefix(a.Key, "http.request.headers.") && tokenRE.MatchString(strings.TrimPrefix(a.Key, "http.request.headers.")))) &&
+		return (a.StatusCode == 403 || a.StatusCode == 429) && phase == "ratelimit" && a.Limit >= 1 && a.Limit <= 100000 && a.WindowSeconds >= 1 && a.WindowSeconds <= 3600 && (a.Key == "ip.src" || a.Key == "http.host" || a.Key == "tls.ja4" || a.Key == "tls.ja3" || (strings.HasPrefix(a.Key, "http.request.headers.") && tokenRE.MatchString(strings.TrimPrefix(a.Key, "http.request.headers.")))) &&
 			(a.BanSeconds == 0 || (a.BanSeconds >= minRuleBanSeconds && a.BanSeconds <= maxRateLimitBanSeconds))
 	case "origin":
 		return phase == "origin" && validOriginAction(a)
@@ -1054,6 +1054,18 @@ func validateRuleSet(rules []*nodev1.EdgeRule, lists map[string]bool, features [
 	return nil
 }
 
+const FeatureJA3 = "ja3-v1"
+
+func readsJA3(e *nodev1.RuleExpression) bool {
+	return e.GetField() == "tls.ja3" || slices.ContainsFunc(e.GetChildren(), readsJA3)
+}
+
+func needsJA3(r *nodev1.EdgeRule) bool {
+	a := r.GetAction()
+	return a.GetKey() == "tls.ja3" || readsJA3(r.GetExpression()) || readsJA3(a.GetTarget()) ||
+		slices.ContainsFunc(a.GetSetQuery(), func(p *nodev1.QueryParam) bool { return readsJA3(p.GetExpression()) })
+}
+
 func validateRules(c *nodev1.NodeConfig, features []string) error {
 	lists := map[string]bool{}
 	platform := map[string]bool{}
@@ -1075,12 +1087,22 @@ func validateRules(c *nodev1.NodeConfig, features []string) error {
 	if err := validateRuleSet(c.PlatformRules, platform, features, 32, true); err != nil {
 		return err
 	}
+	platformJA3 := slices.ContainsFunc(c.PlatformRules, needsJA3)
+	required := slices.Contains(c.GetRequiredFeatures(), FeatureJA3)
+	if platformJA3 && !required {
+		return fmt.Errorf("%w: platform rules require %s", ErrRejected, FeatureJA3)
+	}
 	for _, site := range c.Sites {
 		if err := validateRuleSet(site.GetRules(), lists, features, 64, false); err != nil {
 			return err
 		}
 		if err := validateCacheRuleConditions(site, lists, features); err != nil {
 			return err
+		}
+		ruleJA3 := platformJA3 || slices.ContainsFunc(site.GetRules(), needsJA3) ||
+			slices.ContainsFunc(site.GetCacheRules(), func(r *nodev1.CacheRule) bool { return readsJA3(r.GetMatch().GetCondition()) })
+		if (ruleJA3 && !required) || site.GetCollectJa3() != (ruleJA3 || site.GetLogJa3() || site.GetAggregateJa3()) {
+			return fmt.Errorf("%w: site %q inconsistent JA3 requirements", ErrRejected, site.GetId())
 		}
 		if err := validateBulkRedirects(site.GetBulkRedirects()); err != nil {
 			return fmt.Errorf("site %q: %w", site.GetId(), err)

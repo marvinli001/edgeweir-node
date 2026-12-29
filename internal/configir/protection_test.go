@@ -147,7 +147,7 @@ func TestBuildRejectsInvalidProtection(t *testing.T) {
 			c.Sites[0].Rules[0].Action = &nodev1.RuleAction{Kind: "block", StatusCode: 403, Challenge: "js"}
 		},
 		"JA4 compared as a number": func(c *nodev1.NodeConfig) { c.Sites[0].Rules[0].Expression.ValueType = "number" },
-		"unknown rate limit key":   func(c *nodev1.NodeConfig) { c.Sites[0].Rules[1].Action.Key = "tls.ja3" },
+		"unknown rate limit key":   func(c *nodev1.NodeConfig) { c.Sites[0].Rules[1].Action.Key = "tls.unknown" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := protectedConfig()

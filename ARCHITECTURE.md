@@ -744,6 +744,21 @@ table inet edgeweir {
 - **事件**：站点级变化（`site_level`，升级时指标为触发条件，降级为 `cooldown`）、路径级变化（`path_level`）、自动封禁（`ip_banned`）排入队列（最多 10000 条，满了丢弃最旧的并计数），带当时的 Top IP 与 Top 路径（各 ≤ 10，近似值），agent 上报（§2.9）。
 - **状态**：级别、跟踪与升级路径、Top 地址在 reload 和阈值变更后保留；nginx 重启后计数、级别与未上报事件丢失。站点关闭 CC（或被删除）后，下一次求值（1 秒内）清除它的级别、跟踪与升级路径和 Top 地址，重新开启时从 `normal` 开始；窗口计数在 2W + 2 秒后自行过期，已写入的自动封禁按各自时长到期。
 
+<a id="ja3"></a>
+### JA3
+
+按 [Salesforce JA3](https://github.com/salesforce/ja3)（BSD-3-Clause）的公开格式独立实现。仅在站点 `collect_ja3` 为真时从 ClientHello 的 legacy_version、原序密码套件、扩展编号、支持组和点格式计算小写 MD5。16 位列表剔除 GREASE，空列表保留分隔符。该摘要只能辅助分类，不能用于认证。握手回调只在连接上下文留下站点 ID 和摘要，不落盘原始握手或拼接串。
+
+| 请求 | 采集开启时的行为 |
+| --- | --- |
+| 本机 TLS 1.2 / 1.3，HTTP/1.1、HTTP/2 | 完整时为 `present`。恢复会话取本次 ClientHello，同一站点的多个流共享结果 |
+| TLS 透传或附带 PROXY 协议 | 使用到达本机的 ClientHello。上游另建 TLS 连接时只能观测上游的指纹 |
+| 明文 HTTP，包括上游终止 TLS 后的明文段 | `notApplicable` |
+| HTTP/3、缺少原生采集接口 | `unsupported` |
+| 数据不完整、连接属于另一站点、未采集的存量连接 | `incomplete` |
+
+关闭采集为 `disabled`。只有有效值才能命中引用 `tls.ja3` 的条件（含否定）或进入对应限速桶。站点规则、平台规则、缓存条件和限速键要求 `ja3-v1`。独立开启的 `log_ja3` 只影响采样行，`aggregate_ja3` 按站点和分钟统计各状态。每 worker 每分钟最多保留 128 个站点摘要，每站点用 Space-Saving 保留 64 个候选，合并后最多上报 50 个。状态计数独立于候选淘汰，受共享字典容量和上报可用性限制。
+
 ### 3.16 JA4
 
 `edgeweir.ja4` 在 `ssl_client_hello_by_lua` 计算 JA4（FoxIO JA4，BSD-3-Clause；不实现 JA4+ 的其他方法），只为读取 `tls.ja4`（规则表达式或限速键）或开启 JA4 日志的站点计算，写入 `ngx.ctx.edgeweir_ja4`，同一连接的请求（HTTP/1.1 与 HTTP/2）继承。

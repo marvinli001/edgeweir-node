@@ -48,6 +48,11 @@ func (a *Agent) detectModules(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
+	if err := a.probeJA3(ctx); err == nil {
+		features = append(features, configir.FeatureJA3)
+	} else {
+		a.log.Warn("OpenResty cannot read complete ClientHello extensions for JA3", "err", err)
+	}
 	if err := a.probeModSecurity(ctx); err == nil {
 		features = append(features, configir.FeatureModSecurity)
 	} else if !errors.Is(err, errNoModSecurity) {
@@ -132,6 +137,20 @@ func (a *Agent) probeUpstreamProxyProtocol(ctx context.Context) error {
 		return err
 	}
 	return a.engine.Test(ctx, path)
+}
+
+func (a *Agent) probeJA3(ctx context.Context) error {
+	p := a.cfg.Render.WithDefaults()
+	conf, err := render.JA3Probe(p)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(p.Prefix, "conf", "ja3-probe.nginx.conf")
+	defer func() { _ = os.Remove(path) }()
+	if err := fsutil.WriteFileAtomic(path, conf, 0o644); err != nil {
+		return err
+	}
+	return a.engine.ProbeLua(ctx, path)
 }
 
 func (a *Agent) probeEarlyHints(ctx context.Context) error {

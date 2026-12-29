@@ -242,6 +242,8 @@ type MinuteStats struct {
 	CacheHits     uint64            `json:"cache_hits"`
 	CacheMisses   uint64            `json:"cache_misses"`
 	StatusCodes   map[string]uint64 `json:"status_codes"`
+	TopJA3        map[string]uint64 `json:"top_ja3"`
+	JA3States     map[string]uint64 `json:"ja3_states"`
 	TopURLs       map[string]uint64 `json:"top_urls"`
 	TopIPs        map[string]uint64 `json:"top_ips"`
 	// WAFRules counts the CRS rules that matched, by rule id (the heaviest

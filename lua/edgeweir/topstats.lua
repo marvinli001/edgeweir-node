@@ -65,6 +65,10 @@ local function dimensions(b, d)
     if evicted then b.asn_names[evicted] = nil end
     if b.asns[d.asn] and d.as_name ~= "" then b.asn_names[d.asn] = d.as_name end
   end
+  if d.ja3 then
+    b.ja3 = b.ja3 or {}
+    observe(b.ja3, d.ja3, _M.DIM_CAPACITY)
+  end
   if d.referer then observe(b.referers, d.referer, _M.DIM_CAPACITY) end
   add(b.browsers, d.browser); add(b.oses, d.os); add(b.devices, d.device)
   add(b.http, d.http); add(b.tls, d.tls)

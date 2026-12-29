@@ -19,6 +19,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+var ja3Digest = regexp.MustCompile("^[0-9a-f]{32}$")
+
+func ValidJA3(value string) bool { return ja3Digest.MatchString(value) }
+
 type sampledLog struct {
 	Time        float64 `json:"time"`
 	SiteID      string  `json:"site_id"`
@@ -31,6 +35,8 @@ type sampledLog struct {
 	DurationMS  uint32  `json:"duration_ms"`
 	CacheStatus string  `json:"cache_status"`
 	SampleRate  uint32  `json:"sample_rate"`
+	JA3         string  `json:"ja3"`
+	JA3State    string  `json:"ja3_state"`
 	JA4         string  `json:"ja4"`
 	// WAFRuleIDs are the CRS rules that matched (at most 16), WAFBlocked
 	// whether CRS blocked the request.
@@ -287,9 +293,20 @@ func (c *Client) DrainLogs(ctx context.Context) ([]*nodev1.AccessLog, error) {
 		if len(l.RequestID) > maxRequestID {
 			l.RequestID = l.RequestID[:maxRequestID]
 		}
+		switch l.JA3State {
+		case "present":
+			if !ValidJA3(l.JA3) {
+				l.JA3, l.JA3State = "", "incomplete"
+			}
+		case "notApplicable", "unsupported", "incomplete", "disabled":
+			l.JA3 = ""
+		default:
+			l.JA3, l.JA3State = "", ""
+		}
 		f := l.logFields.bounded()
 		logs = append(logs, &nodev1.AccessLog{
 			Time: timestamppb.New(time.UnixMilli(int64(l.Time * 1000))), SiteId: l.SiteID, ClientIp: l.ClientIP, Method: l.Method, Host: l.Host, Path: l.Path, Status: l.Status, BytesSent: l.BytesSent, DurationMs: l.DurationMS, CacheStatus: l.CacheStatus, SampleRate: l.SampleRate, Ja4: l.JA4,
+			Ja3: l.JA3, Ja3State: l.JA3State,
 			WafRuleIds: l.WAFRuleIDs, WafBlocked: l.WAFBlocked, RequestId: l.RequestID, RuleIds: logRules(l.RuleIDs),
 			UserAgent: f.UserAgent, Referer: f.Referer, HttpVersion: f.HTTPVersion, Scheme: f.Scheme,
 			Country: f.Country, Asn: f.ASN, AsName: f.ASName,

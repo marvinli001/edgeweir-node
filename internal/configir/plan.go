@@ -201,6 +201,9 @@ type CacheZone struct {
 
 // Site is a routable site.
 type Site struct {
+	CollectJA3      bool        `json:"collect_ja3,omitempty"`
+	LogJA3          bool        `json:"log_ja3,omitempty"`
+	AggregateJA3    bool        `json:"aggregate_ja3,omitempty"`
 	LogSampleRate   uint32      `json:"log_sample_rate"`
 	ID              string      `json:"id"`
 	Name            string      `json:"name,omitempty"`
@@ -989,6 +992,9 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		}
 		pool := s.GetOriginPool()
 		site := Site{
+			CollectJA3:      s.GetCollectJa3(),
+			LogJA3:          s.GetLogJa3(),
+			AggregateJA3:    s.GetAggregateJa3(),
 			LogSampleRate:   s.GetLogSampleRate(),
 			ID:              id,
 			Name:            s.GetName(),

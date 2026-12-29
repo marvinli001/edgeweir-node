@@ -18,7 +18,7 @@
 | 访问策略 | IP / GeoIP 名单、分阶段规则（表达式函数、动态重定向与改写、查询串编辑、批量重定向、Origin 规则与源站组、按请求覆盖站点设置、压缩规则）、WAF（封禁、自定义应答、断开连接、跳过后续检查，可按表单、multipart 与 JSON 字段判断）、限速（超额可封禁）、请求 / 响应变换，均热更新；秒级动态封禁与灰名单（挑战或限速），平台封禁与每 IP 连接数 / 新建速率限制可经 nftables 在内核执行 |
 | OWASP CRS | 按站点的托管规则（ModSecurity v3 + CRS 4.29.0）：仅检测 / 拦截（规则可按请求切换或关闭）、paranoia level、异常分数阈值、排除规则（整站或按路径，可只排除某些参数、Cookie、请求头）、请求体检查上限；缓存命中同样检查，未启用的站点不经过 ModSecurity |
 | API 安全 | 被动端点发现、OpenAPI 请求校验、静态公钥 JWT、HTTP GraphQL AST 限制；观察 / 执行与单项例外；JWT 范围绕过缓存 |
-| 挑战与 CC 防护 | 四级挑战（Cookie 跳转、JS、工作量证明、图片验证码）、签名通行凭证、网站自定义挑战页文案、挑战失败封禁、已验证的搜索引擎爬虫免挑战、节点本地分级 CC、JA4 指纹 |
+| 挑战与 CC 防护 | 四级挑战（Cookie 跳转、JS、工作量证明、图片验证码）、签名通行凭证、网站自定义挑战页文案、挑战失败封禁、已验证的搜索引擎爬虫免挑战、节点本地分级 CC、按需采集的 [JA3](ARCHITECTURE.md#ja3) 和 JA4 指纹 |
 | 缓存与回源 | `Host` 路由、`proxy_cache`、表达式条件的缓存规则与浏览器 TTL、源站池负载均衡、HTTP/2 回源与端到端 gRPC、被动与主动健康检查、会话保持（签名 cookie）、清缓存（URL、前缀、Host、站点、Cache-Tag）、预热（URL 与 sitemap，桌面与移动变体，HTTP 与 HTTPS） |
 | 四层转发 | TCP / UDP 端口转发到源站：权重、备用源站、被动健康检查与连接失败重试，连接与空闲超时，放行 / 拦截名单，每节点并发与每秒新建上限；向源站发送 PROXY protocol v1 / v2，监听可接受 PROXY protocol；增删端口 reload 时已有连接不断开，其余变更热更新；按分钟统计连接、拒绝、并发峰值与字节数 |
 | 错误页 | 403 / 429 / 502 / 503 / 504 使用站点模板或内置页（中英文），可拦截源站错误；未知、停用站点的平台页；`X-Request-Id` |
@@ -108,18 +108,18 @@ EDGEWEIR_RESULT {"v":1,"step":"enroll","status":"enrolled","exit":0,"retry":fals
 | 下线 | 控制台的下线任务（`decommission-v1`）：节点回报后停止服务，删除身份、配置与缓存，此后（重启后也是）不再启动，直到重新注册；软件包保留 |
 | 仍需 SSH | 密钥丢失或证书在离线期间过期后的重新注册、修改本机参数（`/etc/default/edgeweir-node`、内核封禁的 drop-in）、卸载软件包 |
 
-edgeweir-openresty 1.31.1.1-7 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
+edgeweir-openresty 1.31.1.1-8 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
 
 ### deb / rpm
 
 系统要求：glibc 2.34 及以上（RHEL / Rocky / AlmaLinux 9、Debian 12、Ubuntu 22.04 及更新版本），amd64 或 arm64。OpenResty 由 agent 以子进程运行；若装有 OpenResty 官方包，停用其服务（`sudo systemctl disable --now openresty`）。
 
-发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-7_<架构>.deb` / `edgeweir-openresty-1.31.1.1-7.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
+发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-8_<架构>.deb` / `edgeweir-openresty-1.31.1.1-8.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
 
 ```sh
-sudo apt install ./edgeweir-openresty_1.31.1.1-7_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-7_amd64.deb \
+sudo apt install ./edgeweir-openresty_1.31.1.1-8_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-8_amd64.deb \
   ./edgeweir-node_<版本>_amd64.deb
-# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-7.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-7.x86_64.rpm \
+# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-8.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-8.x86_64.rpm \
 #      ./edgeweir-node-<版本>-1.x86_64.rpm
 sudo install -m 0600 /dev/stdin /root/edgeweir-token <<< '<token>'
 sudo edgeweir-node enroll --server https://console.example.com:8443 --token-file /root/edgeweir-token --ca-sha256 <sha256>

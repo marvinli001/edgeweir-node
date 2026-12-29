@@ -78,6 +78,9 @@ func (e *fakeEngine) Version(context.Context) (string, error) {
 }
 
 func (e *fakeEngine) ProbeLua(_ context.Context, conf string) error {
+	if e.failProbe && strings.HasSuffix(conf, "ja3-probe.nginx.conf") {
+		return errors.New("missing ClientHello extension accessor")
+	}
 	_, err := os.ReadFile(conf)
 	return err
 }
