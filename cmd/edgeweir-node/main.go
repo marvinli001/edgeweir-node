@@ -38,6 +38,7 @@ import (
 
 	"github.com/marvinli001/edgeweir-node/internal/agent"
 	"github.com/marvinli001/edgeweir-node/internal/challengeverify"
+	"github.com/marvinli001/edgeweir-node/internal/configir"
 	"github.com/marvinli001/edgeweir-node/internal/dataplane"
 	"github.com/marvinli001/edgeweir-node/internal/engine"
 	"github.com/marvinli001/edgeweir-node/internal/enroll"
@@ -350,12 +351,17 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 	// Best effort: report the OpenResty version with the enrollment.
 	engineVersion := ""
 	vctx, vcancel := context.WithTimeout(ctx, 3*time.Second)
-	if v, err := engine.New(engine.Config{Bin: envOr("EDGEWEIR_NGINX_BIN", defaultNginxBin())}).Version(vctx); err == nil {
+	bin := envOr("EDGEWEIR_NGINX_BIN", defaultNginxBin())
+	if v, err := engine.New(engine.Config{Bin: bin}).Version(vctx); err == nil {
 		engineVersion = v
 	}
 	vcancel()
+	info := hostinfo.Collect(engineVersion)
+	if engineVersion != "" && enrollmentJA3(ctx, bin, envOr("EDGEWEIR_LUA_DIR", defaultLuaDir)) == nil {
+		info.SupportedFeatures = append(info.SupportedFeatures, configir.FeatureJA3)
+	}
 	id, err := enroll.Run(ctx, enroll.Options{
-		Info:       hostinfo.Collect(engineVersion),
+		Info:       info,
 		ServerURL:  *server,
 		Token:      tok,
 		CASHA256:   *caSHA256,
@@ -380,6 +386,24 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 		notAfter = loaded.Certificate.NotAfter
 	}
 	return result(enroll.Succeeded(id, notAfter))
+}
+
+// Keep the enrollment probe independent of an existing agent's prefix.
+func enrollmentJA3(ctx context.Context, bin, luaDir string) error {
+	prefix, err := os.MkdirTemp("", "ew-ja3-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(prefix)
+	if err := os.Mkdir(filepath.Join(prefix, "logs"), 0o700); err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(luaDir)
+	if err != nil {
+		return err
+	}
+	eng := engine.New(engine.Config{Bin: bin, Prefix: prefix})
+	return agent.ProbeJA3(ctx, eng, render.Params{Prefix: prefix, LuaDir: dir})
 }
 
 // cmdProbe runs a regional probe: it enrolls with a one-time probe token on

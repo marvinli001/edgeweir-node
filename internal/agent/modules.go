@@ -48,7 +48,7 @@ func (a *Agent) detectModules(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
-	if err := a.probeJA3(ctx); err == nil {
+	if err := ProbeJA3(ctx, a.engine, a.cfg.Render); err == nil {
 		features = append(features, configir.FeatureJA3)
 	} else {
 		a.log.Warn("OpenResty cannot read complete ClientHello extensions for JA3", "err", err)
@@ -139,18 +139,19 @@ func (a *Agent) probeUpstreamProxyProtocol(ctx context.Context) error {
 	return a.engine.Test(ctx, path)
 }
 
-func (a *Agent) probeJA3(ctx context.Context) error {
-	p := a.cfg.Render.WithDefaults()
+// ProbeJA3 is shared by enrollment and status reporting. A cluster may
+// already require JA3 when it admits a new node.
+func ProbeJA3(ctx context.Context, eng Engine, p render.Params) error {
 	conf, err := render.JA3Probe(p)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(p.Prefix, "conf", "ja3-probe.nginx.conf")
+	path := filepath.Join(p.Prefix, "ja3-probe.nginx.conf")
 	defer func() { _ = os.Remove(path) }()
 	if err := fsutil.WriteFileAtomic(path, conf, 0o644); err != nil {
 		return err
 	}
-	return a.engine.ProbeLua(ctx, path)
+	return eng.ProbeLua(ctx, path)
 }
 
 func (a *Agent) probeEarlyHints(ctx context.Context) error {

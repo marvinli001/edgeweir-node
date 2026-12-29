@@ -6,7 +6,7 @@
 
 修订 8 在静态 OpenSSL 中增加 `edgeweir_client_hello_extensions`，仅在 ClientHello 回调中借用原始扩展向量。[OpenSSL 的识别列表](https://docs.openssl.org/3.5/man3/SSL_CTX_set_client_hello_cb/)会忽略未知扩展。升级 OpenSSL 时需重新核对补丁和 `PACKET` 的生命周期，并运行 `NGINX_BIN=/usr/lib/edgeweir-openresty/nginx/sbin/nginx python3 test/e2e/ja3.py`。离线高基数验证使用 `resty -I lua --shdict 'edgeweir_topstats 1m' test/lua/ja3_cardinality.lua`。
 
-逐台更新原生包、agent 和 Lua 并重启。节点加载实际采集器并解析所有必要符号后才报告 `ja3-v1`。只更新 agent 时，旧运行时仍可服务无强依赖的配置。回退前删除平台规则、站点规则、动作、缓存条件及限速键中的引用，关闭日志和聚合，确认所有节点已应用无依赖修订，再回退运行时。历史行保持原值。
+逐台更新原生包、agent 和 Lua 并重启。注册和启动时分别探测。自定义安装在注册时配置与运行阶段一致的 `EDGEWEIR_NGINX_BIN` 和 `EDGEWEIR_LUA_DIR`。节点加载实际采集器并解析所有必要符号后才报告 `ja3-v1`。只更新 agent 时，旧运行时仍可服务无强依赖的配置。回退前删除平台规则、站点规则、动作、缓存条件及限速键中的引用，关闭日志和聚合，确认所有节点已应用无依赖修订，再回退运行时。历史行保持原值。
 
 ## 官方来源与构建
 
