@@ -1469,6 +1469,7 @@ function _M.header_filter(site)
   local q = ctx.edgeweir_ext_inject
   ctx.edgeweir_ext_inject = nil
   local inject = q and (#q.head_end > 0 or #q.body_end > 0) and _M.injectable(ngx.req.get_method(), ngx.status, ngx.header)
+  if ctx.stream_location then return end
   if inject or rewrite then
     local h = ngx.header
     h["Content-Length"] = nil

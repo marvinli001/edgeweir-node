@@ -7027,8 +7027,10 @@ type ExtensionStatus struct {
 	// and how often a worker tripped the extension.
 	Faults uint64 `protobuf:"varint,6,opt,name=faults,proto3" json:"faults,omitempty"`
 	Trips  uint64 `protobuf:"varint,7,opt,name=trips,proto3" json:"trips,omitempty"`
-	// JSON object, at most 4 KiB: "sidecar" {state, restarts, last_exit,
-	// since, status} and "listeners" (extension version 1.1).
+	// JSON object: "sidecar" {state, restarts, last_exit, since, status,
+	// isolated} and "listeners", up to 4 KiB. Optional sidecar.receipts
+	// maps at most 512 site UUIDs to loaded SHA-256 digests (lowercase
+	// hex). The entire object including receipts is at most 64 KiB.
 	DetailsJson   string `protobuf:"bytes,8,opt,name=details_json,json=detailsJson,proto3" json:"details_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -280,7 +280,20 @@ function _M.access()
   end
   -- Sites that do not retry after 502, 503 and 504 responses continue in
   -- the location whose next upstream conditions leave them out.
-  if site.no_status_retry and var.edgeweir_noretry ~= "1" then
+  local hint = var.http_x_edgeweir_stream
+  if hint then
+    local mode, idle = hint:match("^(%a+):(%d+)$")
+    idle = tonumber(idle)
+    if not idle or idle < 15 or idle > 3600 or
+      not ({ cache=true, buffered=true, response=true, upload=true, duplex=true })[mode] then
+      return fail(400, "invalid-stream", site)
+    end
+    if mode ~= "cache" and var.edgeweir_noretry ~= "1" then
+      return ngx.exec("@edgeweir_origin_" .. mode)
+    end
+    ngx.ctx.stream_idle = idle
+    ngx.req.clear_header("X-Edgeweir-Stream")
+  elseif site.no_status_retry and var.edgeweir_noretry ~= "1" then
     return ngx.exec("@edgeweir_origin_noretry")
   end
   local ctx = ngx.ctx
@@ -343,7 +356,7 @@ function _M.access()
     end
   end
   -- A request tries at most the site's number of origins (OriginPool.tries).
-  for i = #cands, (tonumber(site.tries) or 3) + 1, -1 do
+  for i = #cands, (ctx.stream_idle and 1 or tonumber(site.tries) or 3) + 1, -1 do
     cands[i] = nil
   end
   if #cands == 0 then
@@ -515,7 +528,12 @@ function _M.balance()
     ngx_balancer.set_more_tries(#ctx.cands - 1)
   end
   local conn = ctx.site.conn
-  ngx_balancer.set_timeouts(_M.timeouts(conn, ctx.override or NO_OVERRIDE, ctx.upgrade and (ctx.site._ws_idle_ms or true)))
+  local connect, send, read = _M.timeouts(conn, ctx.override or NO_OVERRIDE, ctx.upgrade and (ctx.site._ws_idle_ms or true))
+  local ok_timeout, timeout_err = ngx_balancer.set_timeouts(connect, ctx.stream_idle or send, ctx.stream_idle or read)
+  if ctx.stream_idle and not ok_timeout then
+    ngx.log(ngx.ERR, "stream timeout setup failed: ", timeout_err)
+    return ngx.exit(ngx.ERROR)
+  end
   -- Unverified TLS connections are never pooled: a site that verifies must
   -- not reuse a connection another site opened without verification.
   if conn.keepalive and not ctx.upgrade and (o.scheme ~= "https" or ctx.site.tls_verify) then

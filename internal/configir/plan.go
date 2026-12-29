@@ -281,6 +281,7 @@ type Site struct {
 	// Ports are the listener ports the site is served on (nil: every
 	// listener; feature edge-ports-v1).
 	Ports []uint32 `json:"ports,omitempty"`
+	StreamPolicies []*nodev1.StreamPolicy `json:"stream_policies,omitempty"`
 	// Settings of proto v0.24.0 (feature site-content-v1). Tries is how
 	// many origins a request tries (OriginPool.tries, default 3);
 	// NoStatusRetry stops retrying after 502, 503 and 504 responses.
@@ -417,7 +418,7 @@ type HTTPChallenge struct {
 
 // SupportedFeatures are the features of this agent version, announced in
 // NodeInfo.supported_features (the node's files add Options.ExtraFeatures).
-var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", "stats-sequence-v1", "stats-watermark-v1", "access-logs-v1", "bans-v1", "challenge-v1", "ja4-v1", FeatureErrorPages, FeatureSessionAffinity, FeatureActiveHealth, FeaturePurgeTag, FeaturePrefetch, FeatureRulesV2, FeatureProbeHealth, FeatureL4, FeatureRuleLog, FeatureTLSPendingDomains, FeatureOriginHTTP2, FeatureRulesV3, FeatureEdgePorts, FeatureClientIP, FeatureL4V2, FeatureSiteContent, FeatureCacheZone, FeatureDomainsV2, FeatureUnknownHost, FeatureMultiCertificate, FeatureClientCert, FeatureCertificateIsolation, FeatureAccessAuth, FeatureAuthIdentityHeaders, FeatureEncodedPaths, FeatureAccessControl, FeatureWAFV2, FeatureRulesBody, FeatureChallengeV2, FeatureAccessLogsV2, FeatureStatsDims, FeatureOriginMTLS, FeatureOriginCA, FeatureOriginStats, FeatureOriginCARotation, FeatureActiveHealthGRPC, FeatureConnLimit, FeatureGreylist, FeatureDevelopmentMode, FeatureChallengeV3, FeatureAICrawlers, FeatureTieredCache, FeatureAPISecurity}
+var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", "stats-sequence-v1", "stats-watermark-v1", "access-logs-v1", "bans-v1", "challenge-v1", "ja4-v1", FeatureErrorPages, FeatureSessionAffinity, FeatureActiveHealth, FeaturePurgeTag, FeaturePrefetch, FeatureRulesV2, FeatureProbeHealth, FeatureL4, FeatureRuleLog, FeatureTLSPendingDomains, FeatureOriginHTTP2, FeatureRulesV3, FeatureEdgePorts, FeatureClientIP, FeatureL4V2, FeatureSiteContent, FeatureCacheZone, FeatureDomainsV2, FeatureUnknownHost, FeatureMultiCertificate, FeatureClientCert, FeatureCertificateIsolation, FeatureAccessAuth, FeatureAuthIdentityHeaders, FeatureEncodedPaths, FeatureAccessControl, FeatureWAFV2, FeatureRulesBody, FeatureChallengeV2, FeatureAccessLogsV2, FeatureStatsDims, FeatureOriginMTLS, FeatureOriginCA, FeatureOriginStats, FeatureOriginCARotation, FeatureActiveHealthGRPC, FeatureConnLimit, FeatureGreylist, FeatureDevelopmentMode, FeatureChallengeV3, FeatureAICrawlers, FeatureTieredCache, FeatureAPISecurity, FeatureStreamPolicies}
 
 // FeatureActiveHealthGRPC (proto v1.6.0): ActiveHealthCheck.type GRPC,
 // grpc.health.v1 probes. FeatureOriginProxyProtocol (proto v1.6.0):
@@ -1162,6 +1163,12 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		}
 		if err := requireModules(&site, opts.ExtraFeatures); err != nil {
 			return nil, err
+		}
+		if len(pool.GetStreamPolicies()) > 0 {
+			if !slices.Contains(c.GetRequiredFeatures(), FeatureStreamPolicies) || !validStreams(s, &site, p.PlatformRules) {
+				return nil, fmt.Errorf("%w: site %q invalid %s", ErrRejected, id, FeatureStreamPolicies)
+			}
+			site.StreamPolicies = pool.GetStreamPolicies()
 		}
 		p.Sites = append(p.Sites, site)
 	}

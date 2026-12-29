@@ -147,6 +147,7 @@ function _M.log(waf_location)
   end
   local ctx = ngx.ctx
   if waf_blocked then reasons.set("crs") end
+  if ctx.stream_location then require("edgeweir.stream").log(ctx, var) end
   local ctx_site = ctx.edgeweir_site
   local site = var.edgeweir_site
   if not site or site == "" then

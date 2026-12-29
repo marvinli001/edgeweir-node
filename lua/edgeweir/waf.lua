@@ -194,6 +194,8 @@ function _M.access()
   _M.restore()
   ngx.req.clear_header(HEADER)
   ngx.req.clear_header(EX_HEADER)
+  -- ModSecurity precedes Lua access. Only requests that passed reach this redirect.
+  if ngx.ctx.stream_location then return require("edgeweir.stream").enter() end
 end
 
 -- rule_ids parses $modsecurity_triggered_rules ("id,id,..." in match

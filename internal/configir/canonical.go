@@ -198,6 +198,10 @@ func CanonicalizeSite(s *nodev1.Site) {
 			cmp.Compare(a.GetMatch(), b.GetMatch()))
 	})
 	if p := s.GetOriginPool(); p != nil {
+		for _, stream := range p.GetStreamPolicies() {
+			slices.Sort(stream.Methods)
+			stream.Methods = slices.Compact(stream.Methods)
+		}
 		slices.SortStableFunc(p.Origins, func(a, b *nodev1.Origin) int {
 			return cmp.Compare(a.GetId(), b.GetId())
 		})

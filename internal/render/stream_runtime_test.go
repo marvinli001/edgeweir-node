@@ -1,0 +1,358 @@
+//go:build streamtest
+
+package render
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/marvinli001/edgeweir-node/internal/configir"
+	"github.com/marvinli001/edgeweir-node/internal/dataplane"
+	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
+)
+
+// Run with NGINX_BIN pointing at an unpacked OpenResty tree and optional
+// MODSECURITY_MODULE. Only the test origin and the rendered proxy use TCP.
+func TestLiveStream(t *testing.T) {
+	root := t.TempDir()
+	var posts, backup, objects atomic.Int32
+	first := make(chan struct{}, 1)
+	cancelled := make(chan struct{}, 2)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Edgeweir-Stream") != "" {
+			t.Error("internal stream header reached the origin")
+		}
+		w.Header().Set("X-Accel-Buffering", "yes")
+		w.Header().Set("Cache-Control", "public,max-age=300")
+		switch strings.TrimPrefix(r.URL.Path, "/stream") {
+		case "/file":
+			objects.Add(1)
+			w.Header().Set("Content-Length", "6")
+			fmt.Fprint(w, "static")
+		case "/upload":
+			if _, err := io.ReadFull(r.Body, make([]byte, 5)); err == nil {
+				first <- struct{}{}
+			}
+			io.Copy(io.Discard, r.Body)
+		case "/post":
+			posts.Add(1)
+			w.WriteHeader(503)
+		case "/cancel", "/idle":
+			if r.URL.Path == "/stream/cancel" {
+				fmt.Fprint(w, ": heartbeat\n\n")
+				w.(http.Flusher).Flush()
+			}
+			select {
+			case <-r.Context().Done():
+				cancelled <- struct{}{}
+			case <-time.After(22 * time.Second):
+				t.Error("orphaned origin")
+			}
+		case "/long":
+			for i := 0; i < 62; i++ {
+				fmt.Fprint(w, ": heartbeat\n\n")
+				w.(http.Flusher).Flush()
+				time.Sleep(5 * time.Second)
+			}
+		case "/id":
+			fmt.Fprint(w, r.Header.Get("X-Test-User"))
+		default:
+			w.Header().Set("Content-Type", "text/event-stream")
+			for i := 0; i < 10; i++ {
+				fmt.Fprintf(w, ": beat\n\ndata: %d %d ", i, time.Now().UnixMilli())
+				w.Write([]byte{0xe6})
+				w.(http.Flusher).Flush()
+				w.Write([]byte{0xb5, 0x81, 10, 10})
+				w.(http.Flusher).Flush()
+				time.Sleep(time.Second)
+			}
+		}
+	}))
+	defer origin.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		backup.Add(1)
+	}))
+	defer second.Close()
+	host := "chat.test"
+	s := contentSite("live", host)
+	s.RangeSlice = true
+	s.CacheRules = []*nodev1.CacheRule{{
+		Id: "files", Action: nodev1.CacheAction_CACHE_ACTION_CACHE, EdgeTtlSeconds: 120,
+		Match: &nodev1.CacheRuleMatch{Paths: []string{"/file"}},
+		OriginCacheControl: nodev1.OriginCacheControl_ORIGIN_CACHE_CONTROL_OVERRIDE,
+	}}
+	s.RequestBodyLimit = proto.Uint64(32768)
+	s.OriginPool.Origins = nil
+	for i, server := range []*httptest.Server{origin, second} {
+		s.OriginPool.Origins = append(s.OriginPool.Origins, &nodev1.Origin{
+			Id: fmt.Sprintf("o%d", i), Address: "127.0.0.1", Weight: 1, Backup: i == 1,
+			Port: uint32(server.Listener.Addr().(*net.TCPAddr).Port), Scheme: nodev1.OriginScheme_ORIGIN_SCHEME_HTTP,
+		})
+	}
+	s.OriginPool.StreamPolicies = []*nodev1.StreamPolicy{
+		{Host: host, PathPrefix: "/stream", Methods: []string{"GET", "POST"}, RequestBuffering: true, BypassCache: true, IdleTimeoutSeconds: 15},
+		{Host: host, Path: "/upload", Methods: []string{"PUT"}, BypassCache: true, IdleTimeoutSeconds: 120},
+	}
+	if path := os.Getenv("STREAM_CONFIG"); path != "" {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire := new(nodev1.NodeConfig)
+		if err := proto.Unmarshal(raw, wire); err != nil {
+			t.Fatal(err)
+		}
+		if err := configir.VerifyHash(wire); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := configir.Build(wire, configir.Options{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(wire.Sites) != 1 || len(wire.Sites[0].GetOriginPool().GetStreamPolicies()) != 2 {
+			t.Fatal("expected one site with the two test policies")
+		}
+		s.OriginPool.StreamPolicies = wire.Sites[0].OriginPool.StreamPolicies
+		t.Logf("verified control plane revision %d", wire.Revision)
+	}
+	cfg := &nodev1.NodeConfig{Sites: []*nodev1.Site{s}, Revision: 1, OriginAllowedCidrs: []string{"127.0.0.1/32"},
+		RequiredFeatures: []string{configir.FeatureStreamPolicies, configir.FeatureSiteContent}}
+	p := params()
+	p.Prefix, p.CacheDir = root, root+"/cache"
+	p.WorkerProcesses, p.ErrorLogLevel = "1", "info"
+	p.ControlSocket, p.OriginSocket, p.EdgeSocket, p.AgentSocket = root+"/ctl", root+"/o", root+"/e", root+"/a"
+	p.LuaDir, _ = filepath.Abs("../../lua")
+	p.ModSecurityModule = os.Getenv("MODSECURITY_MODULE")
+	if p.ModSecurityModule != "" {
+		ai := proto.Clone(s).(*nodev1.Site)
+		ai.OriginPool.Origins[0].Id, ai.OriginPool.Origins[1].Id = "ai0", "ai1"
+		ai.Id, ai.Domains[0].Name, ai.OriginPool.Id = "ai", "ai.test", "ai-pool"
+		ai.CacheRules = nil
+		ai.OriginPool.StreamPolicies = ai.OriginPool.StreamPolicies[:1]
+		ai.OriginPool.StreamPolicies[0].Host = "ai.test"
+		ai.Waf = &nodev1.SiteWaf{Mode: "block", ParanoiaLevel: 1, AnomalyThreshold: 5, RequestBodyLimit: 131072}
+		cfg.Sites = append(cfg.Sites, ai)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint32(listener.Addr().(*net.TCPAddr).Port)
+	listener.Close()
+	plan, err := configir.Build(cfg, configir.Options{DefaultPort: port, ExtraFeatures: []string{configir.FeatureModSecurity}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"conf", "cache", "tmp", "logs"} {
+		if err := os.Mkdir(root+"/"+name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if plan.UsesWAF() {
+		path, _, err := ModSecurityConf(p, plan)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rule := "SecRuleEngine On\nSecRequestBodyAccess On\nSecAuditEngine Off\nSecRule REQUEST_BODY \"@contains blocked-input\" \"id:390001,phase:2,deny,status:403,nolog\"\n"
+		if err := os.WriteFile(path, []byte(rule), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conf, err := Render(p, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := "env LUA_PATH;\nenv LUA_CPATH;\n" + string(conf)
+	config = strings.ReplaceAll(config, fmt.Sprintf("listen %d", port), fmt.Sprintf("listen 127.0.0.1:%d", port))
+	if err := os.WriteFile(root+"/nginx.conf", []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Getenv("NGINX_BIN"), "-p", root+"/", "-c", root+"/nginx.conf", "-g", "daemon off;")
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Signal(syscall.SIGTERM)
+		cmd.Wait()
+	}()
+	control := dataplane.NewClient(p.ControlSocket)
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Second); control.Health(ctx) != nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("control socket not ready")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	table := dataplane.FromPlan(plan)
+	install := func() {
+		table.ContentHash = fmt.Sprintf("%064x", table.Revision)
+		if _, err := control.PutSites(ctx, table); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	client := &http.Client{Timeout: 25 * time.Second}
+	request := func(method, domain, path, user string, body io.Reader) *http.Response {
+		if path != "/file" && path != "/upload" {
+			path = "/stream" + path
+		}
+		req, err := http.NewRequest(method, fmt.Sprintf("http://127.0.0.1:%d%s", port, path), body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = domain
+		req.Header.Set("X-Test-User", user)
+		req.Header.Set("X-Edgeweir-Stream", "duplex:3600")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	check := func(resp *http.Response, status int) string {
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("status=%d want=%d err=%v", resp.StatusCode, status, err)
+		}
+		return string(data)
+	}
+	for range 2 {
+		if check(request("GET", host, "/file", "", nil), 200) != "static" {
+			t.Fatal("static object changed")
+		}
+	}
+	if objects.Load() != 1 {
+		t.Errorf("static origin requests=%d", objects.Load())
+	}
+	for _, id := range []string{"a", "b"} {
+		if check(request("GET", host, "/id", id, nil), 200) != id {
+			t.Fatal("identity shared")
+		}
+	}
+	if plan.UsesWAF() {
+		check(request("POST", "ai.test", "/post", "", strings.NewReader("x=blocked-input")), 403)
+		if posts.Load() != 0 {
+			t.Fatal("blocked POST reached origin")
+		}
+		host = "ai.test"
+	}
+	testEvents := func(enabled bool) {
+		method := "GET"
+		var body io.Reader
+		if enabled && plan.UsesWAF() {
+			method, body = "POST", strings.NewReader("x=allowed")
+		}
+		resp := request(method, host, "/events", "", body)
+		defer resp.Body.Close()
+		reader := bufio.NewReader(resp.Body)
+		var sent, got [10]int64
+		for i := range sent {
+			beat, _ := reader.ReadString('\n')
+			blank, _ := reader.ReadString('\n')
+			line, _ := reader.ReadString('\n')
+			end, _ := reader.ReadString('\n')
+			got[i] = time.Now().UnixMilli()
+			var index int
+			n, _ := fmt.Sscanf(line, "data: %d %d", &index, &sent[i])
+			if n != 2 || index != i || !strings.HasSuffix(line, " 流\n") || beat != ": beat\n" || blank != "\n" || end != "\n" {
+				t.Fatalf("invalid event %d, status %d", i, resp.StatusCode)
+			}
+		}
+		if _, err := reader.ReadByte(); err != io.EOF {
+			t.Fatal("missing EOF")
+		}
+		t.Logf("stream=%v sent=%v received=%v", enabled, sent, got)
+		if !enabled && got[0] < sent[1] {
+			t.Error("disabled policy still streams")
+		}
+		if enabled && (got[0] >= sent[1] || got[8] >= sent[9]) {
+			t.Error("events buffered")
+		}
+	}
+	testEvents(true)
+	host = "chat.test"
+	check(request("POST", host, "/post", "", strings.NewReader("x=ok")), 503)
+	if posts.Load() != 1 || backup.Load() != 0 {
+		t.Fatalf("posts=%d backup=%d", posts.Load(), backup.Load())
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		defer writer.Close()
+		writer.Write([]byte("first"))
+		select {
+		case <-first:
+			t.Log("origin received upload prefix before EOF")
+		case <-time.After(3 * time.Second):
+			t.Error("upload buffered")
+		}
+		writer.Write([]byte("last"))
+	}()
+	check(request("PUT", host, "/upload", "", reader), 200)
+	check(request("PUT", host, "/upload", "", strings.NewReader(strings.Repeat("x", 32769))), 413)
+	for _, path := range []string{"/cancel", "/idle"} {
+		resp := request("GET", host, path, "", nil)
+		if path == "/cancel" {
+			resp.Body.Close()
+		} else {
+			check(resp, 504)
+		}
+		select {
+		case <-cancelled:
+			t.Log(path, "origin released")
+		case <-time.After(2 * time.Second):
+			t.Fatal(path, "origin not released")
+		}
+	}
+	if os.Getenv("STREAM_LONG") == "1" {
+		client.Timeout = 330 * time.Second
+		if _, err := control.DrainStats(ctx, true); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		long := request("GET", host, "/long", "", nil)
+		for i := 0; i < 5; i++ {
+			time.Sleep(time.Minute)
+			if rows, err := control.DrainStats(ctx, true); err != nil || len(rows) != 0 {
+				t.Fatalf("premature accounting: %v %v", rows, err)
+			}
+		}
+		check(long, 200)
+		rows, err := control.DrainStats(ctx, true)
+		if err != nil || len(rows) != 1 || rows[0].Requests != 1 || rows[0].BytesSent == 0 {
+			t.Fatalf("completion accounting: %v %v", rows, err)
+		}
+		t.Logf("duration=%v requests=1 bytes=%d", time.Since(start), rows[0].BytesSent)
+		if rows, err := control.DrainStats(ctx, true); err != nil || len(rows) != 0 {
+			t.Fatalf("duplicate accounting: %v %v", rows, err)
+		}
+	}
+	inFlight := request("GET", host, "/events", "", nil)
+	table.Revision++
+	for i := range table.Sites {
+		table.Sites[i].StreamPolicies = nil
+	}
+	install()
+	testEvents(false)
+	if strings.Count(check(inFlight, 200), "data: ") != 10 {
+		t.Fatal("in-flight response truncated after disabling policies")
+	}
+}

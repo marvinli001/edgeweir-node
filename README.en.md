@@ -20,6 +20,7 @@ Edge node for [Edgeweir](https://github.com/marvinli001/edgeweir): the `edgeweir
 | API security | Passive endpoint discovery, OpenAPI request validation, static-public-key JWT and HTTP GraphQL AST limits; observe/enforce modes and per-check exceptions; JWT scopes bypass caching |
 | Challenges and CC mitigation | Four challenge levels (cookie redirect, JS, proof of work, image captcha), signed passes, a site's own challenge page texts, bans after repeated challenge failures, verified search engine crawlers skip challenges, node-local tiered CC mitigation, JA4 fingerprints |
 | Cache and origins | `Host` routing, `proxy_cache`, cache rules with expression conditions and browser TTLs, origin-pool load balancing, HTTP/2 to origins and end-to-end gRPC, passive and active health checks, session affinity (signed cookie), purge (URL, prefix, host, site, Cache-Tag), prefetch (URLs and sitemaps, desktop and mobile variants, HTTP and HTTPS) |
+| Streaming | `stream-policies-v1` matches bound hosts, effective paths and methods. Upload and response buffering are independent on both proxy hops for SSE and AI requests |
 | Layer-4 forwarding | TCP / UDP ports forwarded to origins: weights, backup origins, passive health checks and retries on connect failures, connect and idle timeouts, allow / block lists, per-node concurrent and new-per-second limits; PROXY protocol v1 / v2 towards origins, listeners that accept the PROXY protocol; adding or removing ports reloads without dropping open connections, everything else is hot-updated; per-minute connections, refusals, peak concurrency and bytes |
 | Error pages | 403 / 429 / 502 / 503 / 504 from site templates or built-in pages (Chinese and English), optionally replacing origin errors; platform pages for unknown and disabled sites; `X-Request-Id` |
 | Statistics and logs | Per-minute statistics of sites and layer-4 applications (persisted, resumed by sequence), Top URL / IP and bounded dimensions: countries, networks (ASN), referring hosts, browsers / operating systems / devices, HTTP and TLS versions, block reasons and challenges; sampled access logs (off by default) with User-Agent, Referer, protocol, country, origin and block reason, optionally the query string, request headers and the connection's peer address, and blocked requests logged whatever the sample rate; `edgeweir-node accesslog` shows requests live on the node |
@@ -423,6 +424,12 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 ```
 
 Conventions and proto generation: [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese).
+
+### Streaming checks
+
+In an isolated Linux environment set `NGINX_BIN` to the packaged OpenResty binary and `MODSECURITY_MODULE` to the matching module. Run `go test -tags streamtest -count=1 -v ./internal/render -run TestLiveStream`. The test renders the production template and installs a site table with two loopback origins. It checks ten timestamped events, slow uploads, body inspection, cancellation, idle timeout, identity isolation and disabling policies. Omitting the module skips body inspection. Set `STREAM_LONG=1` to include a 310-second heartbeat stream and minute counter drains.
+
+Exact paths precede the longest segment prefix after rewrites. Disabling either buffer bypasses cache. Unbuffered uploads use exact site and rule body limits. Changing the set of modes or upload limits reloads the configuration. Old workers keep their existing drain deadline. The upstream read/write idle interval is 15–3600 seconds, independent of connection, client and shutdown timers. The node adds no heartbeats. Traffic is counted once at the edge on completion. The `info` log records header and first body timing and the termination reason. Check old cache entries before disabling policies and purge affected URLs if needed.
 
 ## Native extension sidecars
 

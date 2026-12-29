@@ -277,6 +277,24 @@ test("WebSocket connections idle up to an hour unless a rule says otherwise", fu
   eq(c, 2); eq(s, 3600); eq(r, 300, "a config rule's read timeout")
 end)
 
+test("stream scopes use effective paths, segment boundaries and exact precedence", function()
+  local stream = require("edgeweir.stream")
+  local function rule(path)
+    return {host="chat.test", methods={"GET"}, path_prefix=path}
+  end
+  local rows = {rule("/"), rule("/events"), rule("/events/live"), rule(nil)}
+  rows[4].path = "/events/live"
+  local function match(path) return stream.match(rows, "chat.test", path, "GET") end
+  eq(match("/events/live"), rows[4])
+  eq(match("/events/live/v1"), rows[3])
+  eq(match("/events/log"), rows[2])
+  eq(match("/eventstream"), rows[1])
+  eq(match("/.edgeweir/token"), nil)
+  eq(match("/.well-known/acme-challenge/x"), nil)
+  eq(stream.match(rows, "other.test", "/events", "GET"), nil)
+  eq(stream.match(rows, "chat.test", "/events", "POST"), nil)
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)
