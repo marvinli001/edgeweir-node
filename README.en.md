@@ -433,6 +433,10 @@ In the same environment run `go test -tags streamtest -count=1 -v ./internal/ren
 
 Exact paths precede the longest segment prefix after rewrites. Disabling either buffer bypasses cache. Unbuffered uploads use exact site and rule body limits. Changing the set of modes or upload limits reloads the configuration. Old workers keep their existing drain deadline. The upstream read/write idle interval is 15–3600 seconds, independent of connection, client and shutdown timers. The node adds no heartbeats. Traffic is counted once at the edge on completion. The `info` log records header and first body timing and the termination reason. Check old cache entries before disabling policies and purge affected URLs if needed.
 
+The node renders dedicated locations for upload limits. A configuration can use up to 17 distinct body limits across sites with request buffering disabled and their applicable configuration rules, including unlimited. Above this count the node rejects the configuration and keeps the previous one. Consolidate limits before rollout.
+
+When the node renders cache-bypassing streaming locations, shared CRS inspection locations log only `crit` and higher to stderr for all sites. This prevents native ModSecurity intervention messages from exposing matched bodies. Use rule IDs and verdict statistics to investigate blocks.
+
 ## Native extension sidecars
 
 Only install native code signed by trusted publishers. Pin keys with `--extension-keys` and check the Linux architecture, dynamic loader and libraries on each node. Online activation rejects a missing native binary or an invalid ELF entry point. The extension kill switch, listener restrictions and `--no-extensions` still apply.
