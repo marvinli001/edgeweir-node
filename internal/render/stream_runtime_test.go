@@ -44,6 +44,8 @@ func TestStreamProtocols(t *testing.T) {
 
 func liveStream(t *testing.T, hop string) {
 	root := t.TempDir()
+	const firstEvent = "id: 17\ndata: first\n\n"
+	const nextEvent = "id: 18\ndata: next\n\n"
 	var posts, backup, objects atomic.Int32
 	first := make(chan struct{}, 1)
 	cancelled := make(chan struct{}, 2)
@@ -85,7 +87,12 @@ func liveStream(t *testing.T, hop string) {
 			w.WriteHeader(503)
 		case "/cancel", "/idle":
 			if r.URL.Path == "/stream/cancel" {
-				fmt.Fprint(w, ": heartbeat\n\n")
+				w.Header().Set("Content-Type", "text/event-stream")
+				if r.Header.Get("Last-Event-ID") == "17" {
+					fmt.Fprint(w, nextEvent)
+					return
+				}
+				fmt.Fprint(w, firstEvent)
 				w.(http.Flusher).Flush()
 			}
 			select {
@@ -394,13 +401,30 @@ func liveStream(t *testing.T, hop string) {
 	for _, path := range []string{"/cancel", "/idle"} {
 		resp := request("GET", host, path, "", nil)
 		if path == "/cancel" {
+			event := make([]byte, len(firstEvent))
+			_, err := io.ReadFull(resp.Body, event)
 			resp.Body.Close()
+			if err != nil || string(event) != firstEvent {
+				t.Fatalf("initial event: %q %v", event, err)
+			}
 		} else {
 			check(resp, 504)
 		}
 		select {
 		case <-cancelled:
 			t.Log(path, "origin released")
+			if path == "/cancel" {
+				resume := resp.Request.Clone(ctx)
+				resume.Header.Set("Last-Event-ID", "17")
+				reconnected, err := client.Do(resume)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if check(reconnected, 200) != nextEvent {
+					t.Fatal("SSE did not resume at the origin's next event")
+				}
+				t.Log("resumed with Last-Event-ID 17, received only event 18")
+			}
 		case <-time.After(2 * time.Second):
 			t.Fatal(path, "origin not released")
 		}
