@@ -427,7 +427,9 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 
 ### 流式传输检查
 
-在隔离的 Linux 环境设置 `NGINX_BIN` 为配套 OpenResty 可执行文件，`MODSECURITY_MODULE` 为配套模块路径。运行 `go test -tags streamtest -count=1 -v ./internal/render -run TestLiveStream`。测试渲染正式模板，在回环端口启动两个源站，安装站点表，对照十条带时间戳的事件、慢上传、正文拦截、取消、超时、身份隔离和关闭后的请求。不设模块路径时不覆盖正文拦截。设置 `STREAM_LONG=1` 可另测持续 310 秒的心跳流和分钟统计排空。
+在隔离的 Linux 环境设置 `NGINX_BIN` 为配套 OpenResty 可执行文件，`MODSECURITY_MODULE` 为配套模块路径。运行 `go test -tags streamtest -count=1 -v ./internal/render -run TestLiveStream`。测试渲染正式模板，在回环端口启动两个源站，安装站点表，对照十条带时间戳的事件、慢上传、正文拦截、取消、超时、身份隔离和关闭后的请求。对照只关外层、只关内层、两层都关和清空后的普通代理。未指定模块时不测正文拦截。设置 `STREAM_LONG=1` 可另测 310 秒心跳流的请求数和收发字节。每分钟排空一次，分类统计可能延迟出现，按计费计数核对。
+
+同一环境运行 `go test -tags streamtest -count=1 -v ./internal/render -run '^TestStreamProtocols$'`，检查 HTTP/1.1、HTTP/2、HTTP/3、WebSocket、gRPC 尾部和 mTLS。需要 OpenSSL 和支持 HTTP/3 的 curl。可设置 `STREAM_CONFIG` 指向未加密的测试 NodeConfig protobuf，校验内容哈希并采用其中的策略。输入只含一个站点，精确绑定 `chat.test`，设置 `/stream` 按段前缀 GET、POST 仅关响应缓冲（空闲 15 秒），`/upload` 精确 PUT 关闭双向缓冲。两条都绕过缓存。测试使用回环源站。
 
 精确路径优先，其次最长按段前缀，匹配重写后的路径。关闭任一缓冲后绕过缓存，上传不缓冲的站点和规则需要精确的正文大小限制。流式模式和上传限额集合变更会重新渲染配置，旧工作进程按原排空期限结束。相邻回源读写的空闲时间为 15–3600 秒，建立连接、访客慢传和排空期限独立。节点不注入心跳。访问量在请求结束时按入口计一次，`info` 日志记录首头、首正文和结束原因。关闭策略前先检查旧缓存，必要时清理对应 URL。
 

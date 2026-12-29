@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/marvinli001/edgeweir-node/internal/configir"
@@ -35,18 +38,39 @@ func TestLiveStream(t *testing.T) {
 	}
 }
 
+func TestStreamProtocols(t *testing.T) {
+	liveStream(t, "protocols")
+}
+
 func liveStream(t *testing.T, hop string) {
 	root := t.TempDir()
 	var posts, backup, objects atomic.Int32
 	first := make(chan struct{}, 1)
 	cancelled := make(chan struct{}, 2)
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Edgeweir-Stream") != "" {
 			t.Error("internal stream header reached the origin")
 		}
 		w.Header().Set("X-Accel-Buffering", "yes")
 		w.Header().Set("Cache-Control", "public,max-age=300")
 		switch strings.TrimPrefix(r.URL.Path, "/stream") {
+		case "/ws":
+			c, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			_ = c.Write(r.Context(), websocket.MessageText, []byte(r.Proto))
+			_ = c.Close(websocket.StatusNormalClosure, "")
+		case "/grpc":
+			msg, err := io.ReadAll(r.Body)
+			if err != nil || r.ProtoMajor != 2 || r.Header.Get("Content-Type") != "application/grpc" {
+				t.Error("expected native gRPC over HTTP/2")
+			}
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Trailer", "Grpc-Status")
+			w.Write(msg)
+			w.Header().Set("Grpc-Status", "0")
 		case "/file":
 			objects.Add(1)
 			w.Header().Set("Content-Length", "6")
@@ -74,7 +98,11 @@ func liveStream(t *testing.T, hop string) {
 			for i := 0; i < 62; i++ {
 				fmt.Fprint(w, ": heartbeat\n\n")
 				w.(http.Flusher).Flush()
-				time.Sleep(5 * time.Second)
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(5 * time.Second):
+				}
 			}
 		case "/id":
 			fmt.Fprint(w, r.Header.Get("X-Test-User"))
@@ -90,6 +118,12 @@ func liveStream(t *testing.T, hop string) {
 			}
 		}
 	}))
+	if hop == "protocols" {
+		origin.Config.Protocols = new(http.Protocols)
+		origin.Config.Protocols.SetHTTP1(true)
+		origin.Config.Protocols.SetUnencryptedHTTP2(true)
+	}
+	origin.Start()
 	defer origin.Close()
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		backup.Add(1)
@@ -138,13 +172,18 @@ func liveStream(t *testing.T, hop string) {
 	}
 	cfg := &nodev1.NodeConfig{Sites: []*nodev1.Site{s}, Revision: 1, OriginAllowedCidrs: []string{"127.0.0.1/32"},
 		RequiredFeatures: []string{configir.FeatureStreamPolicies, configir.FeatureSiteContent}}
+	if hop == "protocols" {
+		s.OriginPool.Protocol = nodev1.OriginProtocol_ORIGIN_PROTOCOL_HTTP2
+		s.OriginPool.Grpc = true
+		cfg.RequiredFeatures = append(cfg.RequiredFeatures, configir.FeatureOriginHTTP2)
+	}
 	p := params()
 	p.Prefix, p.CacheDir = root, root+"/cache"
 	p.WorkerProcesses, p.ErrorLogLevel = "1", "info"
 	p.ControlSocket, p.OriginSocket, p.EdgeSocket, p.AgentSocket = root+"/ctl", root+"/o", root+"/e", root+"/a"
 	p.LuaDir, _ = filepath.Abs("../../lua")
 	p.ModSecurityModule = os.Getenv("MODSECURITY_MODULE")
-	if p.ModSecurityModule != "" {
+	if hop != "protocols" && p.ModSecurityModule != "" {
 		ai := proto.Clone(s).(*nodev1.Site)
 		ai.OriginPool.Origins[0].Id, ai.OriginPool.Origins[1].Id = "ai0", "ai1"
 		ai.Id, ai.Domains[0].Name, ai.OriginPool.Id = "ai", "ai.test", "ai-pool"
@@ -169,6 +208,9 @@ func liveStream(t *testing.T, hop string) {
 			t.Fatal(err)
 		}
 	}
+	if hop == "protocols" {
+		configureStreamTLS(t, root, plan)
+	}
 	if plan.UsesWAF() {
 		path, _, err := ModSecurityConf(p, plan)
 		if err != nil {
@@ -184,7 +226,7 @@ func liveStream(t *testing.T, hop string) {
 		t.Fatal(err)
 	}
 	config := "env LUA_PATH;\nenv LUA_CPATH;\n" + string(conf)
-	if hop != "both" {
+	if hop == "edge" || hop == "origin" {
 		// Keep exactly one hop unbuffered for the two timing controls.
 		location := "@edgeweir_stream_response"
 		if hop == "edge" {
@@ -240,6 +282,10 @@ func liveStream(t *testing.T, hop string) {
 		}
 	}
 	install()
+	if hop == "protocols" {
+		verifyStreamProtocols(t, root, port, table, install)
+		return
+	}
 	client := &http.Client{Timeout: 25 * time.Second}
 	request := func(method, domain, path, user string, body io.Reader) *http.Response {
 		if path != "/file" && path != "/upload" {
@@ -361,26 +407,44 @@ func liveStream(t *testing.T, hop string) {
 	}
 	if os.Getenv("STREAM_LONG") == "1" {
 		client.Timeout = 330 * time.Second
-		if _, err := control.DrainStats(ctx, true); err != nil {
-			t.Fatal(err)
+		// Top URL and origin dimensions can arrive on a later drain. They
+		// carry no billable traffic, so compare the edge counters themselves.
+		drain := func() (requests, sent, received uint64) {
+			t.Helper()
+			rows, err := control.DrainStats(ctx, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.SiteID == s.Id {
+					requests += row.Requests
+					sent += row.BytesSent
+					received += row.BytesReceived
+				}
+			}
+			t.Logf("drain requests=%d sent=%d received=%d", requests, sent, received)
+			return
 		}
-		start := time.Now()
-		long := request("GET", host, "/long", "", nil)
-		for i := 0; i < 5; i++ {
-			time.Sleep(time.Minute)
-			if rows, err := control.DrainStats(ctx, true); err != nil || len(rows) != 0 {
-				t.Fatalf("premature accounting: %v %v", rows, err)
+		expectEmpty := func() {
+			t.Helper()
+			if requests, sent, received := drain(); requests != 0 || sent != 0 || received != 0 {
+				t.Fatal("unexpected traffic outside completion window")
 			}
 		}
-		check(long, 200)
-		rows, err := control.DrainStats(ctx, true)
-		if err != nil || len(rows) != 1 || rows[0].Requests != 1 || rows[0].BytesSent == 0 {
-			t.Fatalf("completion accounting: %v %v", rows, err)
+		drain()
+		start := time.Now()
+		long := request("GET", host, "/long", "", nil)
+		for range 5 {
+			time.Sleep(time.Minute)
+			expectEmpty()
 		}
-		t.Logf("duration=%v requests=1 bytes=%d", time.Since(start), rows[0].BytesSent)
-		if rows, err := control.DrainStats(ctx, true); err != nil || len(rows) != 0 {
-			t.Fatalf("duplicate accounting: %v %v", rows, err)
+		payload := check(long, 200)
+		requests, sent, received := drain()
+		if requests != 1 || strings.Count(payload, ": heartbeat") != 62 || sent < uint64(len(payload)) || received == 0 {
+			t.Fatal("incorrect completion accounting")
 		}
+		t.Logf("duration=%v requests=1 bytes=%d", time.Since(start), sent)
+		expectEmpty()
 	}
 	inFlight := request("GET", host, "/events", "", nil)
 	table.Revision++
@@ -392,4 +456,88 @@ func liveStream(t *testing.T, hop string) {
 	if strings.Count(check(inFlight, 200), "data: ") != 10 {
 		t.Fatal("in-flight response truncated after disabling policies")
 	}
+}
+
+func configureStreamTLS(t *testing.T, root string, plan *configir.Plan) {
+	t.Helper()
+	cert, key := root+"/conf/bootstrap.crt", root+"/conf/bootstrap.key"
+	if out, err := exec.Command("openssl", "req", "-x509", "-nodes", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-days", "1",
+		"-subj", "/CN=chat.test", "-addext", "subjectAltName=DNS:chat.test", "-keyout", key, "-out", cert).CombinedOutput(); err != nil {
+		t.Fatalf("test certificate: %s: %v", out, err)
+	}
+	chain, err := os.ReadFile(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &plan.Sites[0]
+	s.CertificateID = "fixture"
+	s.Certificate = &configir.Certificate{ChainPEM: string(chain), PrivateKeyPEM: string(secret), Fingerprint: strings.Repeat("a", 64)}
+	s.TLSSessionContext = strings.Repeat("1", 64)
+	s.TLS = &configir.TLSOptions{HTTP2: true, HTTP3: true, MinimumVersion: "1.2", CipherProfile: "modern"}
+	plan.Listeners[0] = configir.Listener{Port: plan.Listeners[0].Port, TLS: true, HTTP2: true, HTTP3: true}
+}
+
+func verifyStreamProtocols(t *testing.T, root string, port uint32, table *dataplane.SiteTable, install func()) {
+	t.Helper()
+	domain := fmt.Sprintf("chat.test:%d", port)
+	cert, key := root+"/conf/bootstrap.crt", root+"/conf/bootstrap.key"
+	curl := func(t *testing.T, version, path, body string, flags ...string) string {
+		t.Helper()
+		args := []string{"-sS", "--max-time", "12", "--noproxy", "*", "--cacert", cert, "--resolve", domain + ":127.0.0.1",
+			version, "https://" + domain + path, "-w", ":%{http_version}:%{response_code}"}
+		cmd := exec.Command("curl", append(args, flags...)...)
+		cmd.Stdin = strings.NewReader(body)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %s: %v", path, version, out, err)
+		}
+		return string(out)
+	}
+	for _, c := range []struct{ flag, version string }{{"--http1.1", "1.1"}, {"--http2", "2"}, {"--http3-only", "3"}} {
+		t.Run(c.flag, func(t *testing.T) {
+			got := curl(t, c.flag, "/stream/id", "", "-H", "X-Test-User: protocol")
+			if got != "protocol:"+c.version+":200" {
+				t.Errorf("stream transport: %q", got)
+			}
+		})
+	}
+	t.Run("grpc", func(t *testing.T) {
+		frame := "\x00\x00\x00\x00\x01x"
+		reply := curl(t, "--http2", "/stream/grpc", frame, "-i", "-H", "Content-Type: application/grpc", "-H", "TE: trailers", "--data-binary", "@-")
+		if !strings.Contains(reply, frame) || !strings.Contains(strings.ToLower(reply), "grpc-status: 0") ||
+			!strings.HasSuffix(reply, ":2:200") || strings.Contains(strings.ToLower(reply), "x-fixture-stream") {
+			t.Errorf("gRPC response or trailers: %q", reply)
+		}
+	})
+	t.Run("websocket", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM([]byte(table.Sites[0].Certificate.ChainPEM))
+		client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "chat.test"}}}
+		c, _, err := websocket.Dial(ctx, fmt.Sprintf("wss://127.0.0.1:%d/stream/ws", port), &websocket.DialOptions{Host: domain, HTTPClient: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.CloseNow()
+		_, msg, err := c.Read(ctx)
+		if err != nil || string(msg) != "HTTP/1.1" {
+			t.Fatalf("expected HTTP/1.1 upgrade: %s %v", msg, err)
+		}
+	})
+	t.Run("mtls", func(t *testing.T) {
+		s := &table.Sites[0]
+		s.ClientCertificate = &configir.ClientCertificate{Mode: configir.ClientCertRequired, CAPEM: s.Certificate.ChainPEM, Depth: 1}
+		s.TLSSessionContext = strings.Repeat("2", 64)
+		table.Revision++
+		install()
+		if !strings.HasSuffix(curl(t, "--http2", "/stream/id", ""), ":2:403") ||
+			curl(t, "--http2", "/stream/id", "", "--cert", cert, "--key", key, "-H", "X-Test-User: mtls") != "mtls:2:200" {
+			t.Error("stream did not enforce mTLS")
+		}
+	})
 }
