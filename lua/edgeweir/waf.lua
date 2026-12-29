@@ -33,6 +33,16 @@
 -- removed before the request goes to the origin layer.
 local _M = {}
 local uripath = require("edgeweir.uripath")
+local catalog = require("edgeweir.waf_catalog")
+_M.catalog_version = catalog.version
+
+-- Two phase markers per category, emitted only for positive observation
+-- scores. Read the actual generation's decisions, not the latest site table.
+local markers = {}
+for i, name in ipairs(catalog.categories) do
+  markers[72010 + (i - 1) * 2] = name
+  markers[72011 + (i - 1) * 2] = name
+end
 
 local HEADER = "X-Edgeweir-Waf"
 _M.HEADER = HEADER
@@ -204,7 +214,7 @@ function _M.rule_ids(value, max)
   max = max or 16
   for id in string.gmatch(value, "%d+") do
     local n = tonumber(id)
-    if n and n > 0 and n <= 4294967295 and not seen[n] then
+    if n and n > 0 and n <= 4294967295 and not markers[n] and not seen[n] then
       seen[n] = true
       ids[#ids + 1] = n
       if #ids >= max then break end
@@ -213,12 +223,33 @@ function _M.rule_ids(value, max)
   return ids
 end
 
+-- Use the complete message stream, before the access log's ID cap.
+-- Count one request per category but retain every logged score increment.
+function _M.category_hits(value)
+  if not value or value == "" then return end
+  local hits = {}
+  for id in string.gmatch(value, "%d+") do
+    local n = tonumber(id)
+    local rule = catalog.rules[n]
+    if rule then
+      local name = rule[1]
+      local hit = hits[name] or { score = 0 }
+      hit.score = hit.score + rule[3]
+      hits[name] = hit
+    elseif markers[n] and hits[markers[n]] then
+      hits[markers[n]].observe = true
+    end
+  end
+  return hits
+end
+
 -- result returns the matched rule ids (at most 16) and whether ModSecurity
 -- blocked the request; nil when the request did not go through the CRS.
 function _M.result()
   if not ngx.ctx.edgeweir_waf then return nil end
   local var = ngx.var
-  return _M.rule_ids(var.modsecurity_triggered_rules, 16), var.modsecurity_intervention == "1"
+  local value = var.modsecurity_triggered_rules
+  return _M.rule_ids(value, 16), var.modsecurity_intervention == "1", _M.category_hits(value)
 end
 
 return _M

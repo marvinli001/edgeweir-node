@@ -134,11 +134,11 @@ end
 -- either), where the request context comes back first and matched CRS
 -- rules are counted.
 function _M.log(waf_location)
-  local waf_ids, waf_blocked
+  local waf_ids, waf_blocked, categories
   if waf_location then
     local waf = require("edgeweir.waf")
     waf.restore()
-    waf_ids, waf_blocked = waf.result()
+    waf_ids, waf_blocked, categories = waf.result()
   end
   local var = ngx.var
   -- Prefetches (the local listeners) are not traffic of the site.
@@ -212,6 +212,15 @@ function _M.log(waf_location)
   -- MinuteStats.markdown_responses).
   if markdown.converted(var.upstream_http_x_edgeweir_markdown_converted, ngx.status, var.request_method) > 0 then
     dict:incr(p .. "md", 1, 0, TTL)
+  end
+  if waf_blocked then dict:incr(p .. "blocked", 1, 0, TTL) end
+  if categories then
+    for name, hit in pairs(categories) do
+      local key = p .. "c:" .. name .. ":"
+      dict:incr(key .. "hits", 1, 0, TTL)
+      dict:incr(key .. (hit.observe and "observed" or "scored"), 1, 0, TTL)
+      dict:incr(key .. (hit.observe and "observed_score" or "blocking_score"), hit.score, 0, TTL)
+    end
   end
   if waf_ids then
     for i = 1, #waf_ids do
@@ -467,6 +476,14 @@ function _M.drain(now)
         elseif sub(metric, 1, 1) == "s" then
           local code = sub(metric, 2)
           b.status_codes[code] = (b.status_codes[code] or 0) + v
+        elseif metric == "blocked" then
+          b.waf_blocked = v
+        elseif sub(metric, 1, 2) == "c:" then
+          local name, field = metric:match("^c:(%a+):([a-z_]+)$")
+          b.waf_categories = b.waf_categories or {}
+          local counts = b.waf_categories[name] or {}
+          counts[field] = v
+          b.waf_categories[name] = counts
         elseif sub(metric, 1, 1) == "w" then
           local id = sub(metric, 2)
           b.waf_rules = b.waf_rules or {}

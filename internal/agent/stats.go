@@ -209,6 +209,14 @@ func (a *Agent) drainStats(ctx context.Context, all bool) (sites []*nodev1.Minut
 	if err != nil {
 		a.log.Debug("cannot drain data plane stats", "err", err)
 	}
+	// The wire contract only has the Top-K rule IDs and block reasons.
+	// Keep category totals separate, including for unsampled requests.
+	for _, m := range items {
+		if len(m.WAFCategories) > 0 || m.WAFBlocked > 0 {
+			a.log.Info("WAF minute", "minute", m.Minute, "site", m.SiteID,
+				"categories", m.WAFCategories, "blocked", m.WAFBlocked)
+		}
+	}
 	var l4Items []dataplane.L4MinuteStats
 	var l4Err error
 	if a.planHasL4() {

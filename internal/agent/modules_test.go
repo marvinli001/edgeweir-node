@@ -92,6 +92,9 @@ func TestModuleFeaturesAreDetectedAndReported(t *testing.T) {
 	eng.mu.Lock()
 	probes := eng.probes
 	eng.mu.Unlock()
+	if hasFeature(console.LastStatus(), "waf-categories-crs-4.29.0-v1") || hasFeature(console.LastStatus(), "waf-observe-crs-4.29.0-v1") {
+		t.Fatal("unverified CRS advertised category features")
+	}
 	if probes != 1 {
 		t.Fatalf("ModSecurity probes = %d, want 1 at startup", probes)
 	}

@@ -48,8 +48,13 @@ func (a *Agent) detectModules(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
-	if err := a.probeModSecurity(ctx); err == nil {
+	if err := a.probeModSecurity(ctx, false); err == nil {
 		features = append(features, configir.FeatureModSecurity)
+		if err := a.probeModSecurity(ctx, true); err == nil {
+			features = append(features, configir.FeatureWAFCategories, configir.FeatureWAFObserve)
+		} else {
+			a.log.Warn("WAF category policies unavailable", "err", err)
+		}
 	} else if !errors.Is(err, errNoModSecurity) {
 		a.log.Warn("ModSecurity module unusable; sites cannot run the OWASP CRS on this node", "err", err)
 	}
@@ -77,7 +82,7 @@ func (a *Agent) detectModules(ctx context.Context) {
 
 // probeModSecurity tests a configuration that loads the ModSecurity module
 // and the CRS the way a CRS site would.
-func (a *Agent) probeModSecurity(ctx context.Context) error {
+func (a *Agent) probeModSecurity(ctx context.Context, categories bool) error {
 	p := a.cfg.Render.WithDefaults()
 	if p.ModSecurityModule == "" {
 		return errNoModSecurity
@@ -91,6 +96,13 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 		Mode: configir.WAFModeDetect, ParanoiaLevel: 1, AnomalyThreshold: 5, RequestBodyLimit: 131072,
 		ExcludedRuleIDs: []uint32{920350},
 	}}}}
+	if categories {
+		w := plan.Sites[0].WAF
+		w.Categories = make(map[string]string)
+		for _, category := range configir.WAFCategories {
+			w.Categories[category] = "observe"
+		}
+	}
 	_, modsec, err := render.ModSecurityConf(p, plan)
 	if err != nil {
 		return err
@@ -102,7 +114,11 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 		_ = os.Remove(modsecPath)
 		_ = os.Remove(confPath)
 	}()
-	conf, err := render.ModSecurityProbe(p, modsecPath)
+	probe := render.ModSecurityProbe
+	if categories {
+		probe = render.WAFCategoryProbe
+	}
+	conf, err := probe(p, modsecPath)
 	if err != nil {
 		return err
 	}
@@ -111,6 +127,9 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 	}
 	if err := fsutil.WriteFileAtomic(confPath, conf, 0o644); err != nil {
 		return err
+	}
+	if categories {
+		return a.engine.ProbeLua(ctx, confPath)
 	}
 	if err := a.engine.Test(ctx, confPath); err != nil {
 		return fmt.Errorf("ModSecurity and the OWASP CRS do not load: %w", err)
