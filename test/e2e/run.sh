@@ -1706,12 +1706,16 @@ pp_post() { # host client path body
   cat <&3
   exec 3<&-
 }
-for i in 1 2; do
+for i in 1 2 3; do
   r=$(pp_post ch.g14.test 198.51.100.143 /.edgeweir/challenge/verify "t=forged-$i&a=0&r=/" | tr -d '\r')
   [ "$(status_of "$r")" = 303 ] || fail "a failed answer: $(status_of "$r")"
 done
 [ "$(pp_status ch.g14.test 198.51.100.143)" = 403 ] && ! pp_banned ch.g14.test 198.51.100.143 || fail "banned before the threshold"
-pp_post ch.g14.test 198.51.100.143 /.edgeweir/challenge/verify "t=forged-3&a=0&r=/" >/dev/null
+for i in 1 2 3; do
+  t=$(pp_request ch.g14.test 198.51.100.143 /page | token_of)
+  [ -n "$t" ] || fail "missing JS challenge before failure $i"
+  pp_post ch.g14.test 198.51.100.143 /.edgeweir/challenge/verify "t=$t&a=00&r=/" >/dev/null
+done
 pp_banned ch.g14.test 198.51.100.143 || fail "three failed answers did not ban the address"
 WAIT_SECS=30 wait_for "challenge failure ban reported" reported '^unspecified site-g14c 198.51.100.143/32 challenge_failures - 3/3$'
 pass "G14: three failed challenge answers ban the address at site scope"

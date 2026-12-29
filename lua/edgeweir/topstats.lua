@@ -99,7 +99,7 @@ end
 -- for the built-in image, or a provider kind) ending in outcome (issued,
 -- passed, failed, escalated, fallback) for site in the current minute
 -- (MinuteStats.challenge_outcomes, feature challenge-v3).
-function _M.outcome(site_id, kind, outcome)
+function _M.outcome(site_id, kind, outcome, amount)
   if ngx.var.edgeweir_local == "1" then return end
   local bucket = bucket_for(site_id, math.floor(ngx.time() / 60) * 60)
   if not bucket then return end
@@ -109,7 +109,7 @@ function _M.outcome(site_id, kind, outcome)
     bucket.ch_out = m
   end
   local key = kind .. ":" .. outcome
-  m[key] = (m[key] or 0) + 1
+  m[key] = (m[key] or 0) + (amount or 1)
 end
 
 -- Upper bounds (ms) of the header time buckets; one more bucket counts

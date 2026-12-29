@@ -173,7 +173,7 @@ local function request(req)
       start_time = function() return 0 end,
       http_version = function() return 1.1 end,
       read_body = function() end,
-      get_body_data = function() return nil end,
+      get_body_data = function() return req.post and "form" end,
       get_body_file = function() return nil end,
       get_post_args = function() return req.post or {} end,
     },

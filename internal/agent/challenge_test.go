@@ -95,6 +95,11 @@ func TestChallengeKeysAndCaptchas(t *testing.T) {
 	rev := console.Publish(underAttackConfig(keyRefs("key-3", "key-2", "key-1")))
 	dp := fakedataplane.Start(t)
 	cfg := h.agentConfig(dp.Socket)
+	luaDir, err := filepath.Abs("../../lua")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Render.LuaDir = luaDir
 	cfg.CaptchaPoolSize = 8
 	cfg.ChallengeKeyRetry = 100 * time.Millisecond
 	stop := startAgent(t, cfg, newFakeEngine(), dataplane.NewClient(dp.Socket))
@@ -141,7 +146,7 @@ func TestChallengeKeysAndCaptchas(t *testing.T) {
 	}
 	eventually(t, "features reported", func() bool {
 		st := console.LastStatus()
-		return hasFeature(st, "challenge-v1") && hasFeature(st, "ja4-v1")
+		return hasFeature(st, "challenge-v1") && hasFeature(st, "challenge-v4") && hasFeature(st, "ja4-v1")
 	})
 
 	// Rotation: only the new key is fetched; the dropped key stays while
@@ -191,17 +196,31 @@ func TestChallengeKeysAndCaptchas(t *testing.T) {
 		t.Fatalf("current key of each key set put: %q", currents)
 	}
 
-	// Offline restart: the stored keys go back into a fresh data plane.
+	puzzle := underAttackConfig(keyRefs("key-6", "key-5", "key-4"))
+	puzzle.Sites[0].Protection.UnderAttackChallenge = "captcha"
+	puzzle.Sites[0].Protection.Interactive = &nodev1.ChallengeProvider{Kind: "builtin", BuiltinKind: "click", Alternative: "image"}
+	puzzle.RequiredFeatures = append(puzzle.RequiredFeatures, "challenge-v3", "challenge-v4")
+	rev = console.Publish(puzzle)
+	eventually(t, "puzzle applied", statusWith(console, rev, nodev1.ApplyState_APPLY_STATE_APPLIED))
+	if got := dp.Table().Sites[0].Protection.Interactive; got == nil || got.BuiltinKind != "click" || got.Alternative != "image" {
+		t.Fatalf("interactive = %+v", got)
+	}
+
+	// Offline restart: the stored keys and policy go back into a fresh data plane.
 	stop()
 	console.Close()
 	srv.Close()
 	dp2 := fakedataplane.Start(t)
 	cfg2 := h.agentConfig(dp2.Socket)
+	cfg2.Render.LuaDir = luaDir
 	cfg2.CaptchaPoolSize = 8
 	startAgent(t, cfg2, newFakeEngine(), dataplane.NewClient(dp2.Socket))
 	eventually(t, "stored keys served offline", func() bool {
 		current, ids := dpKeys(dp2)
-		return current == "key-5" && slices.Equal(ids, []string{"key-4", "key-5", "key-6"})
+		table := dp2.Table()
+		return current == "key-5" && slices.Equal(ids, []string{"key-4", "key-5", "key-6"}) &&
+			table != nil && len(table.Sites) == 1 && table.Sites[0].Protection != nil &&
+			table.Sites[0].Protection.Interactive != nil && table.Sites[0].Protection.Interactive.BuiltinKind == "click"
 	})
 }
 

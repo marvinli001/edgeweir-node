@@ -651,7 +651,7 @@ func (p *Plan) CredentialRefs() map[string]uint64 {
 				refs[o.S3.CredentialID] = o.S3.CredentialVersion
 			}
 		}
-		if s.Protection != nil && s.Protection.Interactive != nil {
+		if s.Protection != nil && s.Protection.Interactive != nil && s.Protection.Interactive.CredentialID != "" {
 			refs[s.Protection.Interactive.CredentialID] = s.Protection.Interactive.CredentialVersion
 		}
 	}
@@ -812,6 +812,10 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		}
 		if protections[id], err = buildProtection(s.GetProtection()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
+		}
+		if p := protections[id]; p != nil && p.Interactive != nil && p.Interactive.Kind == "builtin" &&
+			!slices.Contains(c.GetRequiredFeatures(), FeatureChallengeV4) {
+			return nil, fmt.Errorf("%w: site %q needs %s", ErrRejected, id, FeatureChallengeV4)
 		}
 		if wafs[id], err = buildWAF(id, s.GetWaf()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)

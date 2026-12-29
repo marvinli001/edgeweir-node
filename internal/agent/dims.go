@@ -188,8 +188,8 @@ func applyDimensions(out *nodev1.MinuteStats, m dataplane.MinuteStats) {
 func challengeOutcomeKeys() map[string]bool {
 	out := map[string]bool{}
 	for _, kind := range []string{"cookie302", "js", "pow", "managed", "captcha", "turnstile", "recaptcha_v2", "recaptcha_v3",
-		"recaptcha_enterprise", "tencent", "aliyun", "geetest"} {
-		for _, outcome := range []string{"issued", "passed", "failed", "escalated", "fallback"} {
+		"recaptcha_enterprise", "tencent", "aliyun", "geetest", "slider", "click", "rotate"} {
+		for _, outcome := range []string{"issued", "passed", "failed", "escalated", "fallback", "expired", "used", "unsupported", "overload", "error", "alternative", "solve_ms"} {
 			out[kind+":"+outcome] = true
 		}
 	}

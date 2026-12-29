@@ -48,6 +48,11 @@ func (a *Agent) detectModules(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
+	if dir := a.cfg.Render.LuaDir; dir != "" {
+		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "puzzle.lua")); err == nil && len(source) > 0 {
+			features = append(features, configir.FeatureChallengeV4)
+		}
+	}
 	if err := a.probeModSecurity(ctx); err == nil {
 		features = append(features, configir.FeatureModSecurity)
 	} else if !errors.Is(err, errNoModSecurity) {

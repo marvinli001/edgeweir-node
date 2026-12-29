@@ -1,0 +1,53 @@
+// Loaded only by go test -overlay. Never packaged with the agent.
+package agent
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/marvinli001/edgeweir-node/internal/captcha"
+	"github.com/marvinli001/edgeweir-node/internal/configir"
+	"github.com/marvinli001/edgeweir-node/internal/fsutil"
+	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
+)
+
+func TestPuzzleBrowser(t *testing.T) {
+	root := os.Getenv("PUZZLE_ROOT")
+	img, err := captcha.Draw(nil, "K7PXQ")
+	if err != nil { t.Fatal(err) }
+	if err := fsutil.WriteFileAtomic(filepath.Join(root, "image"), []byte(base64.StdEncoding.EncodeToString(img)), 0644); err != nil { t.Fatal(err) }
+	for _, kind := range []string{"slider", "click", "rotate"} {
+		cfg := &nodev1.NodeConfig{}
+		if dir := os.Getenv("PUZZLE_IR"); dir != "" {
+			raw, err := os.ReadFile(filepath.Join(dir, kind+".pb"))
+			if err != nil { t.Fatal(err) }
+			if err := proto.Unmarshal(raw, cfg); err != nil { t.Fatal(err) }
+			plan, err := configir.Build(cfg, configir.Options{ExtraFeatures: []string{configir.FeatureChallengeV4}})
+			if err != nil { t.Fatal(err) }
+			p := plan.Sites[0].Protection
+			if p.Interactive.BuiltinKind != kind || p.UnderAttackChallenge != "captcha" { t.Fatal(kind) }
+			data, _ := json.Marshal(p)
+			if err := fsutil.WriteFileAtomic(filepath.Join(root, kind+".json"), data, 0644); err != nil { t.Fatal(err) }
+			t.Logf("%s revision %d", kind, cfg.GetRevision())
+		}
+	}
+	for _, node := range []string{"a","b"} {
+		a:=&Agent{challengeKeys:map[string][]byte{
+			"k": bytes.Repeat([]byte("a"),32), "next": bytes.Repeat([]byte("b"),32),
+		}}
+		path:=filepath.Join(root,node+".sock")
+		l,err:=net.Listen("unix",path)
+		if err!=nil {t.Fatal(err)}
+		if err:=os.Chmod(path,0666);err!=nil{t.Fatal(err)}
+		go http.Serve(l,a.agentHandler())
+	}
+	select{}
+}

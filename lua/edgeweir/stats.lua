@@ -55,8 +55,8 @@ end
 -- Challenge outcomes (challenge-v3): "<kind>:<outcome>".
 local OUTCOME_KEYS = {}
 for _, kind in ipairs({ "cookie302", "js", "pow", "managed", "captcha", "turnstile", "recaptcha_v2", "recaptcha_v3",
-  "recaptcha_enterprise", "tencent", "aliyun", "geetest" }) do
-  for _, outcome in ipairs({ "issued", "passed", "failed", "escalated", "fallback" }) do
+  "recaptcha_enterprise", "tencent", "aliyun", "geetest", "slider", "click", "rotate" }) do
+  for _, outcome in ipairs({ "issued", "passed", "failed", "escalated", "fallback", "expired", "used", "unsupported", "overload", "error", "alternative", "solve_ms" }) do
     OUTCOME_KEYS[kind .. ":" .. outcome] = true
   end
 end
