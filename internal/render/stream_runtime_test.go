@@ -30,6 +30,12 @@ import (
 // Run with NGINX_BIN pointing at an unpacked OpenResty tree and optional
 // MODSECURITY_MODULE. Only the test origin and the rendered proxy use TCP.
 func TestLiveStream(t *testing.T) {
+	for _, hop := range []string{"edge", "origin", "both"} {
+		t.Run(hop, func(t *testing.T) { liveStream(t, hop) })
+	}
+}
+
+func liveStream(t *testing.T, hop string) {
 	root := t.TempDir()
 	var posts, backup, objects atomic.Int32
 	first := make(chan struct{}, 1)
@@ -178,6 +184,21 @@ func TestLiveStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := "env LUA_PATH;\nenv LUA_CPATH;\n" + string(conf)
+	if hop != "both" {
+		// Keep exactly one hop unbuffered for the two timing controls.
+		location := "@edgeweir_stream_response"
+		if hop == "edge" {
+			location = "@edgeweir_origin_response"
+		}
+		parts := strings.Split(config, "location "+location+" {")
+		if len(parts) == 1 {
+			t.Fatal("missing control location", location)
+		}
+		for i := 1; i < len(parts); i++ {
+			parts[i] = strings.Replace(parts[i], "proxy_buffering off;", "proxy_buffering on;", 1)
+		}
+		config = strings.Join(parts, "location "+location+" {")
+	}
 	// The ordinary proxy can flush small writes too. Identify the actual
 	// location independently of timing, without changing its buffering.
 	config = strings.ReplaceAll(config, "proxy_ignore_client_abort off;", "proxy_ignore_client_abort off; add_header X-Fixture-Stream yes always;")
@@ -297,11 +318,14 @@ func TestLiveStream(t *testing.T) {
 		if (resp.Header.Get("X-Fixture-Stream") != "") != enabled {
 			t.Errorf("unexpected streaming location, enabled=%v", enabled)
 		}
-		if enabled && (got[0] >= sent[1] || got[8] >= sent[9]) {
+		if enabled && hop == "both" && (got[0] >= sent[1] || got[8] >= sent[9]) {
 			t.Error("events buffered")
 		}
 	}
 	testEvents(true)
+	if hop != "both" {
+		return
+	}
 	host = "chat.test"
 	check(request("POST", host, "/post", "", strings.NewReader("x=ok")), 503)
 	if posts.Load() != 1 || backup.Load() != 0 {
