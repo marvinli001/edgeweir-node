@@ -4,9 +4,11 @@ set -euo pipefail
 here=$PWD/test/e2e/puzzle
 export PUZZLE_ROOT
 PUZZLE_ROOT=$(mktemp -d)
-name=ew-puzzle-$$
+name=ew-puzzle-${PUZZLE_ROOT##*.}
+containers=()
 cleanup() {
-  for n in a b; do docker rm -f "$name-$n" >/dev/null 2>&1 || :; done
+  for id in "${containers[@]}"; do docker rm -f "$id" >/dev/null 2>&1 || :; done
+  if [[ -n ${network:-} ]]; then docker network rm "$network" >/dev/null; fi
   if [[ -n ${agent:-} ]]; then kill "$agent" 2>/dev/null || :; wait "$agent" || :; fi
   rm -rf "$PUZZLE_ROOT"
 }
@@ -33,12 +35,13 @@ go test -overlay="$PUZZLE_ROOT/overlay.json" -c -o "$PUZZLE_ROOT/test" ./interna
 agent=$!
 for i in {1..100}; do [[ -S "$PUZZLE_ROOT/b.sock" ]] && break; kill -0 "$agent"; sleep .1; done
 [[ -S "$PUZZLE_ROOT/b.sock" ]]
+network=$(docker network create --label "edgeweir.run=$name" "$name")
 for n in a b; do
   sed "s/NODE/$n/g" "$here/nginx.conf" > "$PUZZLE_ROOT/$n.conf"
-  docker run -d --name "$name-$n" --memory=128m --cpus=0.5 -p 127.0.0.1::8080 \
+  containers+=("$(docker run -d --name "$name-$n" --network "$network" --label "edgeweir.run=$name" --memory=128m --cpus=0.5 -p 127.0.0.1::8080 \
     -v "$PWD/lua:/lua:ro" -v "$PUZZLE_ROOT:/fixture:ro" \
     "${OPENRESTY_FAT:-$(awk '/^OPENRESTY_FAT /{print $3}' Makefile)}" \
-    openresty -c "/fixture/$n.conf" -g 'daemon off;' >/dev/null
+    openresty -c "/fixture/$n.conf" -g 'daemon off;')")
   docker port "$name-$n" 8080/tcp > "$PUZZLE_ROOT/$n.addr"
 done
 node "$here/browser.mjs" "$name" || { docker logs --tail 12 "$name-a"; docker logs --tail 12 "$name-b"; exit 1; }
