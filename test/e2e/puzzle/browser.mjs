@@ -165,4 +165,26 @@ try {
   assert.equal(unsafe.headers()["x-edgeweir-challenge"],"required");
   assert.deepEqual(errors,[]);
   console.log("high PoW, restart, non-idempotent POST, CSP OK");
+  // Compare uncached challenge responses, including the local socket and
+  // the test recorder. The old image pool is the control.
+  for (const mode of ["image", "slider", "click", "rotate"]) {
+    configure(mode);
+    const times = [];
+    let failures = 0;
+    for (let round = 0; round < 3; round++) {
+      for (let i = 0; i < 20; i++) {
+        const start = performance.now();
+        const res = await ctx.request.get(a + "/start");
+        times.push(performance.now() - start);
+        if (res.status() !== 403 || (res.headers()["x-edgeweir-challenge-kind"] ?? "image") !== mode) failures++;
+        await res.dispose();
+      }
+    }
+    times.sort((x, y) => x - y);
+    console.log(mode, "3x20 p50/p95 ms", ((times[29]+times[30])/2).toFixed(2), times[56].toFixed(2), "errors", failures);
+    assert.equal(failures, 0);
+  }
+  const peak = execFileSync("docker", ["exec", process.argv[2]+"-a", "cat", "/sys/fs/cgroup/memory.peak"], {encoding:"utf8"});
+  console.log("OpenResty A peak bytes", peak.trim());
+  assert(Number(peak) > 0 && Number(peak) <= 128*1024*1024);
 }finally{await browser.close()}
