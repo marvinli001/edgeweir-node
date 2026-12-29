@@ -87,6 +87,7 @@ feat(proto): bump contract to proto/v0.1.1
 1. 从上游的发布页确认新版本，下载源码包与签名，改 `sources.lock` 里的版本、URL 与 SHA-256；签名密钥变化时把新公钥导出到 `keys/`（`gpg --armor --export-options export-minimal --export <指纹>`）并改指纹，指纹要能在上游的官方文档里核对。
 2. 把 `epoch` 改成当天 0 点（UTC）的时间戳。包版本是 OpenResty 的版本加 `nfpm/edgeweir-openresty.yaml` 的 `release`（两个包共用）：OpenResty 升级时 `release` 回到 1，并改 `.goreleaser.yaml` 里 edgeweir-node 包依赖的最低版本；OpenResty 不变而包内容变化（其他组件升级、补丁、构建参数、打包）时 `release` 加一。
 3. `make openresty-packages ARCH=arm64`（或 amd64）：构建会校验签名与许可证、检查链接与导出的符号，并用 `nginx -t` 加载 ModSecurity 与 CRS。再跑 `make e2e`。
+4. CRS 变更时对照打包的 setup、规则、链式条件和数据文件，复核分类和受保护 ID，与控制面同步目录版本、能力及摘要。运行 `python3 packaging/openresty/test/waf-catalog.py "$CRS"` 从已验证的安装目录生成 Go 和 Lua 元数据。对比各分类 PL1–4 增量和保护清单后再接受差异。原生回归在隔离网络中运行，设置 `NG`、`MOD`、`CRS` 为 nginx、动态模块和 CRS 的绝对路径，`EDGEWEIR_WAF_DIR` 为独占的空目录。先用 `go test ./internal/render -run TestWAFCategoryFixture -count=1` 生成配置，再在只启用回环的 Linux 网络命名空间内执行 `python3 test/e2e/waf-categories.py`。
 4. 可复现检查：`docker buildx build --no-cache` 重新构建一次 `packaging/openresty/Dockerfile` 的 `packages` 目标，`tree.sha256` 与包的 SHA-256 应当不变。
 
 `Dockerfile` 与 `packaging/openresty/Dockerfile` 中 `# BEGIN openresty-build` 与 `# END openresty-build` 之间的阶段必须相同（`go test ./cmd/...` 检查）。

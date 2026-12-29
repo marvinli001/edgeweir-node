@@ -196,7 +196,7 @@ token 用过即失效，重复注册返回 `permission_denied`（或 `unauthenti
 | 挑战类型、CC 最高级别不是 `cookie302` / `js` / `pow` / `captcha`；通行凭证有效期、PoW 难度、CC 窗口、封禁时长等数值越界（任一站点，含停用站点）；挑战密钥 id 非法、重复、角色未知、同一角色多把或没有 `current` | 整个配置拒绝（数值为 0 取默认值，§3.14） |
 | `challenge` 动作不在 `waf-custom` 阶段或类型未知；非 `challenge` 动作带 `challenge` 字段 | 整个配置拒绝 |
 | 压缩类型不是小写的 `type/subtype`；Brotli 级别超过 11、Zstandard 级别超过 19（0 取默认值 6、3） | 整个配置拒绝 |
-| `Site.waf`（任一站点，含停用站点）：模式不是 `detect` / `block`，paranoia level 不在 1–4，异常分数阈值不在 1–1000，请求体检查上限超过 128 MiB，排除的规则超过 200 条、不在 900000–999999 或未排序去重 | 整个配置拒绝 |
+| `Site.waf`（含停用站点）的模式、等级、阈值、正文上限或排除项越界，排除结构规则，分类目录版本、分类名、档位或必需能力不符，分类未排序去重（§3.18） | 整个配置拒绝 |
 | 已发布站点使用本节点 OpenResty 没有的模块（Brotli、Zstandard、OWASP CRS：`brotli-v1`、`zstd-v1`、`modsecurity-v1`） | 整个配置拒绝，消息写明站点与缺少的能力 |
 | 站点错误页（任一站点，含停用站点）：状态码不是 403 / 429 / 502 / 503 / 504、同一状态码出现两次、模板为空或超过 65536 字节；平台错误页超过 65536 字节 | 整个配置拒绝（没有模板时忽略 `intercept_origin_errors`） |
 | 离线 Host 的原因不是 `disabled` | 整个配置拒绝 |
@@ -765,7 +765,22 @@ table inet edgeweir {
 
 ### 3.18 OWASP CRS（ModSecurity）
 
-站点的 `Site.waf` 设置模式（`detect` 只记录，`block` 超过阈值时拦截）、paranoia level（1–4）、入站异常分数阈值（1–1000，CRS 默认 5）、排除的规则 id 和请求体检查上限（字节，0 不检查请求体）。规则来自 edgeweir-openresty-modsecurity 包里的 OWASP CRS 4.29.0（`/usr/share/edgeweir-openresty/crs`），运行时不下载。
+站点的 `Site.waf` 设置模式（`detect` 只记录，`block` 达到阈值时拦截）、paranoia level（1–4）、入站异常分数阈值（1–1000，CRS 默认 5）、排除的规则 id 和请求体检查上限（字节，0 不检查请求体）。规则来自 edgeweir-openresty-modsecurity 包里的 OWASP CRS 4.29.0（`/usr/share/edgeweir-openresty/crs`），运行时不下载。
+
+**按分类覆盖**。可选的 `SiteWaf.category_policy`（字段 7）使用目录 `crs-4.29.0-v1`。每条入站检测规则只有一个主分类，分别为 `protocol`、`scanner`、`lfi`、`rfi`、`rce`（含 PHP 和 Java）、`generic`、`xss`、`sqli`、`session`。初始化、解析错误、等级跳转、辅助规则、评分汇总和阻断评估不开放覆盖。站点级及路径、目标例外均不能移除受保护规则。
+
+| 覆盖 | 检测范围 | 对站点阻断分的贡献 |
+|---|---|---|
+| 省略该分类 | 沿用站点 PL1–4 | 原值 |
+| `observe` | 沿用站点 PL1–4 | 单独累计原分，不计入阻断分 |
+| `standard` | PL1 | 原值 |
+| `strict` | PL1 和 PL2 | 原值，站点 PL1 也计入该类的 PL2 增量 |
+
+`overrides` 按分类名 ASCII 升序排列，同一分类只能出现一次。清空时控制面省略整个字段。带覆盖的配置必须声明 `modsecurity-v1`、`waf-categories-crs-4.29.0-v1`，使用观察还须声明 `waf-observe-crs-4.29.0-v1`。节点探测打包的 ModSecurity 3.0.19、连接器日志变量、CRS 文件摘要、转换后的规则及 Lua 目录，只在全部通过时上报分类能力。单独的 `modsecurity-v1` 仍可运行原配置。
+
+分类和例外随同一份 ModSecurity 文件经预检后重载。每个事务在初始化后复制本站等级和各 PL 计分目标。只替换涉及分类的等级判断变量和入站分数写入目标，保留链、原 ID、目标、权重和 949 评估。观察写入独立的事务变量，严格把 PL2 增量写到站点一定会统计的 PL1 桶。其余类别和站点保持原阈值与等级。每个启用覆盖的站点一条选择规则，最多 512 条（72100–72611），每类至多三条固定规则（72000–72008、72010–72027）。最后一个覆盖清除后重新加载原始 CRS。降级前应清空覆盖，核对各节点已应用的修订、拦截和例外，再换回旧程序。
+
+分类统计读取连接器完整的匹配 ID 流，内部观察标记在进入原有日志前滤掉。控制 socket 的 `POST /v1/stats/drain` 和节点的 `WAF minute` 日志按站点和分钟给出各分类的 `hits`、`observed`、`scored`（同一请求每类各计一次）及按已记录规则权重累加的 `observed_score`、`blocking_score`。仅检测时仍计分。`waf_blocked` 按引擎实际干预计请求，每个请求最多一次。统计不受访问日志采样率和 16 个 ID 截断影响，沿用共享字典的容量与过期限制。节点协议仍上报规则 Top-K 和拦截原因。
 
 - **只在需要时加载**：没有站点运行 CRS 时 `nginx.conf` 不加载 ModSecurity 模块，也没有任何 ModSecurity 指令。有站点运行时，`nginx.conf` 在 main 层 `load_module`，在 http 层读入 agent 生成的 ModSecurity 配置一次（CRS 解析一次，所有位置共用），`modsecurity` 默认关闭；每个边缘 `server` 为用到的每个请求体上限加一个命名位置 `@edgeweir_waf_<上限>`，只在那里 `modsecurity on`，位置里设置该上限（`SecRequestBodyLimit`；上限为 0 时 `SecRequestBodyAccess Off`，请求体既不解析也不交给规则，phase 2 的规则照常检查请求行、查询参数和请求头，见 §5.1 的补丁），其余代理与缓存指令和 `location /` 相同。不运行 CRS 的站点从不进入这些位置，只多执行几个检查 ModSecurity 是否开启的 nginx 阶段处理函数。
 - **请求流程**：边缘层 access 阶段照常做完封禁、规则、挑战、CC 与缓存键，然后把运行 CRS 的站点的请求 `ngx.exec` 到对应位置，请求头 `X-Edgeweir-Waf: <站点>;<模式>;<paranoia>;<阈值>` 带上站点设置（客户端带来的 `X-Edgeweir-*` 已先被删除）。ModSecurity 在该位置的 rewrite 与 preaccess 阶段检查请求行、请求头和请求体，早于缓存查找，所以缓存命中的请求同样被检查。内部跳转会清空 `ngx.ctx`：请求上下文先存进 worker 内的表，`$edgeweir_ctx_ref` 记下引用，在 CRS 位置的 access、header filter 和 log 阶段取回（被拦截的请求到不了 access 阶段）；取回后删除 `X-Edgeweir-Waf`，回源层也清空它，源站看不到。
