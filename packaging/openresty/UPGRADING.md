@@ -1,6 +1,12 @@
 # ModSecurity 安全升级
 
-本次配套包修订为 `edgeweir-openresty` 与 `edgeweir-openresty-modsecurity` 的 `1.31.1.1-7`。两个包必须配套安装，nfpm 依赖继续要求版本及修订完全一致。容器与 deb/rpm 共用源码锁、补丁和构建步骤。
+本次配套包修订为 `edgeweir-openresty` 与 `edgeweir-openresty-modsecurity` 的 `1.31.1.1-8`。两个包必须配套安装，nfpm 依赖继续要求版本及修订完全一致。容器与 deb/rpm 共用源码锁、补丁和构建步骤。
+
+## JA3 与运行时
+
+修订 8 在静态 OpenSSL 中增加 `edgeweir_client_hello_extensions`，仅在 ClientHello 回调中借用原始扩展向量。[OpenSSL 的识别列表](https://docs.openssl.org/3.5/man3/SSL_CTX_set_client_hello_cb/)会忽略未知扩展。升级 OpenSSL 时需重新核对补丁和 `PACKET` 的生命周期，并运行 `NGINX_BIN=/usr/lib/edgeweir-openresty/nginx/sbin/nginx python3 test/e2e/ja3.py`。离线高基数验证使用 `resty -I lua --shdict 'edgeweir_topstats 1m' test/lua/ja3_cardinality.lua`。
+
+逐台更新原生包、agent 和 Lua 并重启。节点加载实际采集器并解析所有必要符号后才报告 `ja3-v1`。只更新 agent 时，旧运行时仍可服务无强依赖的配置。回退前删除平台规则、站点规则、动作、缓存条件及限速键中的引用，关闭日志和聚合，确认所有节点已应用无依赖修订，再回退运行时。历史行保持原值。
 
 ## 官方来源与构建
 
@@ -74,7 +80,7 @@ Node 的 `modsecurity.conf.tmpl` 已明确配置响应体检查关闭。`@edgewe
 
 先在隔离环境构建和安装两个新配套包，验证 `nginx -V`、包内组件清单、真实放行／阻断、规则 ID、TLS、缓存及分层路径，再在单个测试节点运行低流量和重载回归。十二小时低流量长测按用户要求取消，未运行，耐久性结论不覆盖该时长。完整验收和生产灰度需单独记录，不能用源码核验代替。
 
-只更新 agent 不会替换系统中的 OpenResty、动态模块或私有 libmodsecurity，也不会取得本次原生安全修复。系统包更新必须安装两个 `1.31.1.1-7` 配套包并确认新进程实际加载它们。容器需要使用重新构建的完整镜像。`edgeweir-node version --runtime-requirements` 和启动日志会报告最低配套包及组件要求。
+只更新 agent 不会替换系统中的 OpenResty、动态模块或私有 libmodsecurity，也不会取得本次原生安全修复。系统包更新必须安装两个 `1.31.1.1-8` 配套包并确认新进程实际加载它们。容器需要使用重新构建的完整镜像。`edgeweir-node version --runtime-requirements` 和启动日志会报告最低配套包及组件要求。
 
 保留上一个已验收的完整 agent、Lua、OpenResty 及模块组合和 LKG。回滚时整体恢复配套原生包或镜像，通过预检后切换，不混用新旧动态模块与库。回滚到旧原生版本会重新暴露官方已修复的安全问题。本次没有证据把 JP1 故障归因于某个请求或某一安全漏洞。
 

@@ -43,6 +43,7 @@ done < <(licenses)
 )
 (
   cd "$openssl"
+  patch -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch </build/patches/openssl-client-hello.patch
   ./Configure "$openssl_target" --prefix="$deps" --libdir=lib --openssldir="$prefix/openssl" \
     no-shared no-tests no-docs enable-ktls $cflags
   make -j"$jobs" build_libs
