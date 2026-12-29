@@ -39,7 +39,13 @@ var wafTargetRE = regexp.MustCompile(`^(?:(?:ARGS|REQUEST_COOKIES):[A-Za-z0-9_.\
 // crsEvaluationFiles are the CRS rule files whose rules set up or evaluate
 // the detection rules (901 initialization, 949 and 959 blocking
 // evaluation, 980 correlation): their rules cannot be excluded by path.
-var crsEvaluationFiles = map[uint32]bool{901: true, 949: true, 959: true, 980: true}
+var crsEvaluationFiles = map[uint32]bool{900: true, 901: true, 949: true, 959: true, 980: true}
+
+// ValidWAFExclusionID keeps legacy unused rule IDs valid, but never
+// allows exclusions to remove setup, PL gates, helpers or evaluation.
+func ValidWAFExclusionID(id uint32) bool {
+	return id >= MinWAFRuleID && id <= MaxWAFRuleID && !crsEvaluationFiles[id/1000] && !wafProtected[id]
+}
 
 // WAFExclusion is a CRS exclusion entry of a site (site table field
 // "waf.exclusions"): the data plane matches Path against the client's
@@ -126,7 +132,7 @@ func buildWAFExclusions(siteID string, list []*nodev1.WafExclusion) ([]WAFExclus
 			return nil, fmt.Errorf("%w: CRS exclusion %d: %d targets (at most %d)", ErrRejected, i+1, len(targets), MaxWAFExclusionTargets)
 		}
 		for j, id := range ids {
-			if id < MinWAFRuleID || id > MaxWAFRuleID || crsEvaluationFiles[id/1000] {
+			if !ValidWAFExclusionID(id) {
 				return nil, fmt.Errorf("%w: CRS exclusion %d: rule id %d is no CRS detection rule", ErrRejected, i+1, id)
 			}
 			if j > 0 && id <= ids[j-1] {

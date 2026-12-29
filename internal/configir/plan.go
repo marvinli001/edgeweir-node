@@ -813,7 +813,7 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		if protections[id], err = buildProtection(s.GetProtection()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
 		}
-		if wafs[id], err = buildWAF(id, s.GetWaf()); err != nil {
+		if wafs[id], err = buildWAF(id, s.GetWaf(), c.GetRequiredFeatures()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
 		}
 		if pages[id], err = buildErrorPages(s.GetErrorPages()); err != nil {

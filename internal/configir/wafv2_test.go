@@ -234,7 +234,7 @@ func TestWAFExclusions(t *testing.T) {
 	ids := func(n int) []uint32 {
 		out := make([]uint32, n)
 		for i := range out {
-			out[i] = 920000 + uint32(i)
+			out[i] = 920100 + uint32(i)
 		}
 		return out
 	}

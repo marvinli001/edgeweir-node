@@ -118,3 +118,42 @@ func TestGuardSurvivesCorruptCurrent(t *testing.T) {
 		t.Fatalf("lost guard on restart: %s %v", file, err)
 	}
 }
+
+func TestWAFCategoryRestartAndRollback(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	c := cfg(t, 1, "a")
+	c.RequiredFeatures = []string{configir.FeatureModSecurity, configir.FeatureWAFCategories, configir.FeatureWAFObserve}
+	w := &nodev1.SiteWaf{Mode: "block", ParanoiaLevel: 3, AnomalyThreshold: 5,
+		CategoryPolicy: &nodev1.WafCategoryPolicy{CatalogVersion: configir.WAFCatalogVersion,
+			Overrides: []*nodev1.WafCategoryOverride{{Category: "xss", Mode: "observe"}}}}
+	c.Sites[0].OriginPool = &nodev1.OriginPool{Id: "pool", Origins: []*nodev1.Origin{
+		{Id: "o", Address: "origin.test", Port: 80, Weight: 1},
+	}}
+	c.Sites[0].Waf = w
+	for _, restore := range []bool{false, true} {
+		if restore {
+			c.Revision++
+			c.RequiredFeatures = c.RequiredFeatures[:1]
+			w.CategoryPolicy = nil
+		}
+		var err error
+		c.ContentHash, err = configir.ContentHash(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Save(c); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := Store{Dir: s.Dir}.Load()
+		if err != nil || !proto.Equal(c, got) {
+			t.Fatalf("policy after restart: %v", err)
+		}
+		plan, err := configir.Build(got, configir.Options{ExtraFeatures: c.RequiredFeatures})
+		if err != nil || len(plan.Sites) != 1 || (plan.Sites[0].WAF.Categories["xss"] == "observe") == restore {
+			t.Fatalf("active policy after restore=%v: %v", restore, err)
+		}
+		if _, err := configir.Build(got, configir.Options{ExtraFeatures: []string{configir.FeatureModSecurity}}); (err == nil) != restore {
+			t.Fatalf("legacy capability gate after restore=%v: %v", restore, err)
+		}
+	}
+}

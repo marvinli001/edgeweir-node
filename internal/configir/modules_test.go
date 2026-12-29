@@ -152,7 +152,7 @@ func TestBuildWAF(t *testing.T) {
 func TestBuildRejectsInvalidWAF(t *testing.T) {
 	many := make([]uint32, MaxWAFExcludedRuleIDs+1)
 	for i := range many {
-		many[i] = uint32(MinWAFRuleID + i)
+		many[i] = uint32(920100 + i)
 	}
 	cases := map[string]func(*nodev1.SiteWaf){
 		"mode":              func(w *nodev1.SiteWaf) { w.Mode = "off" },
@@ -234,5 +234,79 @@ func TestCanonicalizeCompressionAndWAF(t *testing.T) {
 	c.Sites[0].Tls.ZstdLevel = 3
 	if hc, _ := ContentHash(c); hc == hb {
 		t.Fatal("zstd_level is not part of the content hash")
+	}
+}
+
+func TestWAFCategories(t *testing.T) {
+	base := withHash(t, wafConfig())
+	c := proto.CloneOf(base)
+	c.Revision++
+	c.RequiredFeatures = append(c.RequiredFeatures, FeatureWAFCategories, FeatureWAFObserve)
+	c.Sites[0].Waf.CategoryPolicy = &nodev1.WafCategoryPolicy{CatalogVersion: WAFCatalogVersion,
+		Overrides: []*nodev1.WafCategoryOverride{{Category: "xss", Mode: "strict"}, {Category: "sqli", Mode: "observe"}}}
+	opts := Options{ExtraFeatures: c.RequiredFeatures}
+	if _, err := Build(c, opts); !errors.Is(err, ErrRejected) {
+		t.Fatal("unsorted overrides")
+	}
+	withHash(t, c)
+	wire, err := proto.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot nodev1.NodeConfig
+	if err := proto.Unmarshal(wire, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Build(&snapshot, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := p.Sites[0].WAF; a.Categories["xss"] != "strict" || a.Categories["sqli"] != "observe" || a.ParanoiaLevel != 2 || len(a.ExcludedRuleIDs) != 2 || p.Sites[1].WAF.Categories != nil {
+		t.Fatalf("wrong site policy: %+v", a)
+	}
+	for _, supported := range [][]string{nil, {FeatureModSecurity}, {FeatureModSecurity, FeatureWAFCategories}} {
+		if _, err := Build(c, Options{ExtraFeatures: supported}); !errors.Is(err, ErrRejected) {
+			t.Fatalf("accepted %v", supported)
+		}
+	}
+	for _, target := range []*nodev1.NodeConfig{c, base} {
+		got, err := ApplyDiff(base, Diff(base, target))
+		if err != nil || !proto.Equal(got, target) {
+			t.Fatalf("category diff: %v", err)
+		}
+		base = got
+	}
+	for name, change := range map[string]func(*nodev1.NodeConfig, *nodev1.WafCategoryPolicy){
+		"catalog":   func(_ *nodev1.NodeConfig, p *nodev1.WafCategoryPolicy) { p.CatalogVersion = "crs-unknown" },
+		"category":  func(_ *nodev1.NodeConfig, p *nodev1.WafCategoryPolicy) { p.Overrides[0].Category = "init" },
+		"mode":      func(_ *nodev1.NodeConfig, p *nodev1.WafCategoryPolicy) { p.Overrides[0].Mode = "off" },
+		"duplicate": func(_ *nodev1.NodeConfig, p *nodev1.WafCategoryPolicy) { p.Overrides[1].Category = "sqli" },
+		"gate":      func(c *nodev1.NodeConfig, _ *nodev1.WafCategoryPolicy) { c.RequiredFeatures = c.RequiredFeatures[:2] },
+		"disabled": func(c *nodev1.NodeConfig, p *nodev1.WafCategoryPolicy) {
+			c.Sites[0].Enabled = false
+			p.CatalogVersion = ""
+		},
+	} {
+		bad := proto.CloneOf(c)
+		change(bad, bad.Sites[0].Waf.CategoryPolicy)
+		if _, err := Build(bad, opts); !errors.Is(err, ErrRejected) {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestWAFProtectedExclusions(t *testing.T) {
+	for _, id := range []uint32{900000, 901001, 905110, 920011, 920539, 921170, 922150, 941010, 949110, 959100, 980041} {
+		c := wafConfig()
+		w := c.Sites[0].Waf
+		w.ExcludedRuleIds = []uint32{id}
+		if _, err := Build(c, Options{ExtraFeatures: allModules}); !errors.Is(err, ErrRejected) {
+			t.Errorf("site excluded %d", id)
+		}
+		w.ExcludedRuleIds = nil
+		w.Exclusions = []*nodev1.WafExclusion{{Path: "/", RuleIds: []uint32{id}, Targets: []string{"ARGS:q"}}}
+		if _, err := Build(c, Options{ExtraFeatures: allModules}); !errors.Is(err, ErrRejected) {
+			t.Errorf("path excluded %d", id)
+		}
 	}
 }
