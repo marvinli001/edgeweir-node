@@ -93,7 +93,7 @@ func TestLiveStream(t *testing.T) {
 	s.RangeSlice = true
 	s.CacheRules = []*nodev1.CacheRule{{
 		Id: "files", Action: nodev1.CacheAction_CACHE_ACTION_CACHE, EdgeTtlSeconds: 120,
-		Match: &nodev1.CacheRuleMatch{Paths: []string{"/file"}},
+		Match:              &nodev1.CacheRuleMatch{Paths: []string{"/file"}},
 		OriginCacheControl: nodev1.OriginCacheControl_ORIGIN_CACHE_CONTROL_OVERRIDE,
 	}}
 	s.RequestBodyLimit = proto.Uint64(32768)

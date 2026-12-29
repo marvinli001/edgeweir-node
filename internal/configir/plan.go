@@ -280,7 +280,7 @@ type Site struct {
 	BulkRedirects []BulkRedirect `json:"bulk_redirects,omitempty"`
 	// Ports are the listener ports the site is served on (nil: every
 	// listener; feature edge-ports-v1).
-	Ports []uint32 `json:"ports,omitempty"`
+	Ports          []uint32               `json:"ports,omitempty"`
 	StreamPolicies []*nodev1.StreamPolicy `json:"stream_policies,omitempty"`
 	// Settings of proto v0.24.0 (feature site-content-v1). Tries is how
 	// many origins a request tries (OriginPool.tries, default 3);

@@ -18,12 +18,12 @@ func TestStreamAdmission(t *testing.T) {
 		t.Fatalf("missing policy: %v", err)
 	}
 	for name, mutate := range map[string]func(*nodev1.StreamPolicy){
-		"unbound": func(r *nodev1.StreamPolicy) { r.Host = "other.test" },
-		"reserved": func(r *nodev1.StreamPolicy) { r.PathPrefix = "/.edgeweir/private" },
-		"cache": func(r *nodev1.StreamPolicy) { r.BypassCache = false },
+		"unbound":   func(r *nodev1.StreamPolicy) { r.Host = "other.test" },
+		"reserved":  func(r *nodev1.StreamPolicy) { r.PathPrefix = "/.edgeweir/private" },
+		"cache":     func(r *nodev1.StreamPolicy) { r.BypassCache = false },
 		"ambiguous": func(r *nodev1.StreamPolicy) { r.Path = "/chat" },
-		"timeout": func(r *nodev1.StreamPolicy) { r.IdleTimeoutSeconds = 14 },
-		"methods": func(r *nodev1.StreamPolicy) { r.Methods = []string{"POST", "POST"} },
+		"timeout":   func(r *nodev1.StreamPolicy) { r.IdleTimeoutSeconds = 14 },
+		"methods":   func(r *nodev1.StreamPolicy) { r.Methods = []string{"POST", "POST"} },
 	} {
 		r := proto.Clone(p).(*nodev1.StreamPolicy)
 		mutate(r)
