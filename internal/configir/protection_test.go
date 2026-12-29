@@ -213,23 +213,31 @@ func TestApplyDiffCarriesProtection(t *testing.T) {
 func TestNativeChallenge(t *testing.T) {
 	c := protectedConfig()
 	c.RequiredFeatures = append(c.RequiredFeatures, FeatureChallengeV4)
-	provider := &nodev1.ChallengeProvider{Kind:"builtin",BuiltinKind:"slider",Alternative:"image"}
+	provider := &nodev1.ChallengeProvider{Kind: "builtin", BuiltinKind: "slider", Alternative: "image"}
 	c.Sites[0].Protection.Interactive = provider
-	if _, err:=Build(c,Options{}); !errors.Is(err,ErrRejected){t.Fatal("missing runtime accepted")}
-	opts:=Options{ExtraFeatures:[]string{FeatureChallengeV4}}
-	for _,mode:=range []string{"slider","rotate","click"} {
-		provider.BuiltinKind=mode
-		p,err:=Build(c,opts)
-		if err!=nil {t.Fatal(err)}
-		if got:=p.Sites[0].Protection.Interactive; got.BuiltinKind!=mode || got.Alternative!="image" || len(p.CredentialRefs())!=0 {t.Fatal(got)}
+	if _, err := Build(c, Options{}); !errors.Is(err, ErrRejected) {
+		t.Fatal("missing runtime accepted")
 	}
-	for _,bad:=range []*nodev1.ChallengeProvider{
-		{Kind:"builtin",BuiltinKind:"unknown",Alternative:"image"},
-		{Kind:"builtin",BuiltinKind:"rotate",Alternative:"pow"},
-		{Kind:"builtin",BuiltinKind:"rotate",Alternative:"image",SiteKey:"hidden"},
-		{Kind:"turnstile",SiteKey:"test",CredentialId:"cp",CredentialVersion:1,BuiltinKind:"click"},
+	opts := Options{ExtraFeatures: []string{FeatureChallengeV4}}
+	for _, mode := range []string{"slider", "rotate", "click"} {
+		provider.BuiltinKind = mode
+		p, err := Build(c, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.Sites[0].Protection.Interactive; got.BuiltinKind != mode || got.Alternative != "image" || len(p.CredentialRefs()) != 0 {
+			t.Fatal(got)
+		}
+	}
+	for _, bad := range []*nodev1.ChallengeProvider{
+		{Kind: "builtin", BuiltinKind: "unknown", Alternative: "image"},
+		{Kind: "builtin", BuiltinKind: "rotate", Alternative: "pow"},
+		{Kind: "builtin", BuiltinKind: "rotate", Alternative: "image", SiteKey: "hidden"},
+		{Kind: "turnstile", SiteKey: "test", CredentialId: "cp", CredentialVersion: 1, BuiltinKind: "click"},
 	} {
-		c.Sites[0].Protection.Interactive=bad
-		if _,err:=Build(c,opts);!errors.Is(err,ErrRejected){t.Fatalf("accepted %v",bad)}
+		c.Sites[0].Protection.Interactive = bad
+		if _, err := Build(c, opts); !errors.Is(err, ErrRejected) {
+			t.Fatalf("accepted %v", bad)
+		}
 	}
 }

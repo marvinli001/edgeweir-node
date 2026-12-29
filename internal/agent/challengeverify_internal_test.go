@@ -103,24 +103,38 @@ func TestPruneKeepsProviderSecret(t *testing.T) {
 }
 
 func TestPuzzleSocket(t *testing.T) {
-	a:=&Agent{challengeKeys:map[string][]byte{"k":[]byte("0123456789abcdef")}}
-	r:=puzzleRequest{Kind:"slider",KeyID:"k",Binding:strings.Repeat("f",64)}
-	call:=func()puzzleResponse{
-		data,_:=json.Marshal(r)
-		w:=httptest.NewRecorder()
-		a.agentHandler().ServeHTTP(w,httptest.NewRequest("POST","/v1/challenge/puzzle",strings.NewReader(string(data))))
+	a := &Agent{challengeKeys: map[string][]byte{"k": []byte("0123456789abcdef")}}
+	r := puzzleRequest{Kind: "slider", KeyID: "k", Binding: strings.Repeat("f", 64)}
+	call := func() puzzleResponse {
+		data, _ := json.Marshal(r)
+		w := httptest.NewRecorder()
+		a.agentHandler().ServeHTTP(w, httptest.NewRequest("POST", "/v1/challenge/puzzle", strings.NewReader(string(data))))
 		var res puzzleResponse
-		if err:=json.Unmarshal(w.Body.Bytes(),&res);err!=nil{t.Fatal(err)}
+		if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
 		return res
 	}
-	for range cap(puzzleSlots){puzzleSlots<-struct{}{}}
-	res:=call()
-	for range cap(puzzleSlots){<-puzzleSlots}
-	if res.Outcome!="overload"{t.Fatal(res.Outcome)}
-	res=call()
-	if res.Outcome!="issued"||len(res.Image)==0||len(res.Piece)==0||res.Sealed==""{t.Fatal(res.Outcome)}
-	r.Sealed,r.Answer=res.Sealed,"0"
-	if got:=call();got.Outcome!="wrong_answer"{t.Fatal(got.Outcome)}
-	r.Binding=strings.Repeat("c",64)
-	if got:=call();got.Outcome!="expired"{t.Fatal(got.Outcome)}
+	for range cap(puzzleSlots) {
+		puzzleSlots <- struct{}{}
+	}
+	res := call()
+	for range cap(puzzleSlots) {
+		<-puzzleSlots
+	}
+	if res.Outcome != "overload" {
+		t.Fatal(res.Outcome)
+	}
+	res = call()
+	if res.Outcome != "issued" || len(res.Image) == 0 || len(res.Piece) == 0 || res.Sealed == "" {
+		t.Fatal(res.Outcome)
+	}
+	r.Sealed, r.Answer = res.Sealed, "0"
+	if got := call(); got.Outcome != "wrong_answer" {
+		t.Fatal(got.Outcome)
+	}
+	r.Binding = strings.Repeat("c", 64)
+	if got := call(); got.Outcome != "expired" {
+		t.Fatal(got.Outcome)
+	}
 }
