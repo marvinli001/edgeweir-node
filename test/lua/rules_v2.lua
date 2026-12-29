@@ -301,6 +301,43 @@ test("derived fields are computed only for sites that read them", function()
   eq(media._media_type, true); eq(media._response_rules, true)
 end)
 
+test("allow ends only its WAF group; a terminal verdict stops both groups", function()
+  local allow = { id = "allow", phase = "waf-custom", expression = TRUE, action = { kind = "allow" } }
+  local deny = { id = "deny", phase = "waf-custom", expression = TRUE, action = { kind = "block", status_code = 451 } }
+  local late = { id = "late", phase = "origin", expression = TRUE,
+    action = { kind = "request_header", header = "x-late", value = "1" } }
+  local result, state, ctx = access(site({ rules = { allow, late } }, { deny }), {})
+  eq(result.rule_id, "deny")
+  eq(ctx.allowed, nil, "site allow never reached")
+  eq(state.headers["x-late"], nil)
+
+  local site_deny = { id = "site-deny", phase = "waf-custom", expression = TRUE, action = deny.action }
+  result, state, ctx = access(site({ rules = { site_deny } }, { allow, deny }), {})
+  eq(ctx.allowed, true, "exempt from challenges")
+  eq(result.rule_id, "site-deny", "platform allow still runs the site group")
+  result, state = access(site({ rules = { allow, deny, late } }), {})
+  eq(result, nil)
+  eq(state.headers["x-late"], "1", "site allow still runs later phases")
+end)
+
+test("response rules require a policy context and see a local redirect", function()
+  local s = site({ rules = {
+    { id = "move", phase = "redirect", expression = TRUE, action = { kind = "redirect", value = "/new", status_code = 302 } },
+    { id = "deny", phase = "waf-custom", expression = TRUE, action = { kind = "block", status_code = 451 } },
+    { id = "mark", phase = "response-transform", expression = { op = "eq", field = "http.response.code", value_type = "number", value = "302" },
+      action = { kind = "response_header", header = "x-moved", value = "1" } },
+  } })
+  with_request({ status = 302 }, function(fake)
+    policy.response(s)
+    eq(fake.header["x-moved"], nil, "no policy context")
+    local result = policy.access(s, {})
+    eq(result.location, "/new")
+    eq(result.status, 302)
+    policy.response(s)
+    eq(fake.header["x-moved"], "1")
+  end)
+end)
+
 test("response phases are skipped without response rules", function()
   local s = site({ rules = { { id = "r", phase = "waf-custom", expression = TRUE, action = { kind = "log" } } } })
   eq(s._response_rules, false)

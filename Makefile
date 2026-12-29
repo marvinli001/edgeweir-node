@@ -155,10 +155,14 @@ openresty-package-sbom: ## Finish packages and SBOM after a native Bake build
 		-o spdx-json=$(OPENRESTY_OUT)/edgeweir-openresty_$(OPENRESTY_VERSION)-$(OPENRESTY_RELEASE)_$(ARCH).sbom.json
 	cd $(OPENRESTY_OUT) && ls -1 *_$(ARCH).* *.$(if $(filter arm64,$(ARCH)),aarch64,x86_64).rpm
 
-.PHONY: e2e e2e-early-hints
+.PHONY: e2e e2e-early-hints e2e-rule-replay
 e2e e2e-early-hints: export E2E_NODE_VERSION ?= $(VERSION)
 e2e-early-hints: ## Verify extension informational responses over HTTP/1.1, HTTP/2 and HTTP/3
 	bash test/e2e/early-hints.sh
+
+CORE_DIR ?= ../edgeweir
+e2e-rule-replay: ## Compare Core's replay vector with bin/edgeweir-node in a networkless container
+	node test/e2e/rule-replay/run.mjs "$(CORE_DIR)" "$(OPENRESTY_FAT)"
 
 e2e: ## Run the container smoke test (fake console + node + origin)
 	./test/e2e/run.sh

@@ -60,7 +60,7 @@ local function with_request(req, fn)
   local var = setmetatable({}, { __index = function(_, k)
     if k == "uri" then return state.uri end
     if k == "args" then return state.args end
-    if k == "request_uri" then return (req.uri or "/") .. (req.args and ("?" .. req.args) or "") end
+    if k == "request_uri" then return req.request_uri or (req.uri or "/") .. (req.args and ("?" .. req.args) or "") end
     return vars[k]
   end })
   local fake = setmetatable({
@@ -135,6 +135,44 @@ test("cookies and query parameters by name: first value, raw, empty when missing
   eq(state.headers["x-echo"], "%2Fhome")
   _, state = access(arg, {})
   eq(state.headers["x-echo"], "")
+end)
+
+test("raw URI survives a rewrite; later conditions see the first argument and the last header", function()
+  local s = site({ rules = {
+    { id = "set", phase = "request-transform", expression = is("http.request.uri.path.extension", "js"),
+      action = { kind = "request_header", header = "x-stage", value = "ready" } },
+    { id = "allow", phase = "waf-custom", expression = TRUE, action = { kind = "allow" } },
+  } }, {
+    { id = "rewrite", phase = "request-transform", expression = { op = "and", children = {
+      is("http.request.uri.path", "/a/b"), is("http.request.uri.args.k", "one") } },
+      action = { kind = "rewrite", value = "/changed.js" } },
+    { id = "deny", phase = "waf-custom", expression = { op = "and", children = {
+      is("http.request.headers.x-stage", "ready"), is("http.request.uri", "/changed.js?k=one&k=two"),
+      is("http.request.full_uri", "http://test.example/a%2Fb?k=one&k=two") } },
+      action = { kind = "block", status_code = 451 } },
+  })
+  local result, state, ctx = access(s, { scheme = "http", host = "test.example", uri = "/a/b",
+    request_uri = "/a%2Fb?k=one&k=two", args = "k=one&k=two", headers = { ["x-stage"] = "initial" } })
+  eq(result.rule_id, "deny")
+  eq(result.status, 451)
+  eq(state.headers["x-stage"], "ready")
+  eq(ctx.original["http.request.headers.x-stage"], "initial")
+  eq(ctx.original["http.request.uri"], "/a%2Fb?k=one&k=two")
+  eq(ctx.allowed, nil)
+end)
+
+test("a missing header and a present empty one differ in the snapshot, both match empty on the wire", function()
+  local name = "http.request.headers.x-empty"
+  local s = site({ rules = {
+    { id = "empty", phase = "waf-custom", expression = is(name, ""), action = { kind = "block", status_code = 403 } },
+  } })
+  local missing, _, absent = access(s, {})
+  local empty, _, present = access(s, { headers = { ["x-empty"] = "" } })
+  eq(absent.original[name], nil)
+  eq(present.original[name], "")
+  eq(missing.rule_id, "empty")
+  eq(empty.rule_id, "empty")
+  eq(access(s, { headers = { ["x-empty"] = "0" } }), nil)
 end)
 
 test("query parameters follow rewrites like http.request.uri.query", function()
