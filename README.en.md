@@ -506,3 +506,9 @@ Bundled GeoIP data: [IPinfo Lite](https://ipinfo.io/lite), [CC BY-SA 4.0](https:
 ### Local cache reads
 
 extensions-cache-only-v1 requires the request-level cache patch in edgeweir-openresty 1.31.1.1-7. The agent probes the runtime at startup. Upgrade the runtime and all target nodes and check their capability and protection receipts before activation. Keep rejection records after disable and keep old clients off incompatible nodes. Run `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` to verify fresh, cold and expired entries.
+
+## Huawei Cloud OBS
+
+`origin-obs-v1` requires the agent and the installed OBS Lua module. Only the node connecting to the bucket signs GET and HEAD with [native OBS header authentication](https://support.huaweicloud.com/api-obs/obs_04_0010.html). It verifies the regional virtual host over HTTPS, skips anonymous probes and never follows redirects. Keep the private node state protected. OBS credentials in `credentials.json` are encrypted using `obs.key` (0600). Remove OBS origins and confirm activation before downgrading.
+
+The signer decodes percent escapes once, treats plus as a literal byte, rejects empty or dot segments and malformed escapes, then re-encodes UTF-8 bytes for the wire. Only `versionId` and the six OBS `response-*` overrides are signed, sorted by name. Repeated or empty values are rejected. Visitor signing parameters are removed. Multiple origins in the same OBS group bypass cache.

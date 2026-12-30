@@ -4012,6 +4012,7 @@ type OriginCredential struct {
 	Version         uint64 `protobuf:"varint,2,opt,name=version,proto3" json:"version,omitempty"`
 	AccessKeyId     string `protobuf:"bytes,3,opt,name=access_key_id,json=accessKeyId,proto3" json:"access_key_id,omitempty"`
 	SecretAccessKey string `protobuf:"bytes,4,opt,name=secret_access_key,json=secretAccessKey,proto3" json:"secret_access_key,omitempty"`
+	SecurityToken   string `protobuf:"bytes,5,opt,name=security_token,json=securityToken,proto3" json:"security_token,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -4070,6 +4071,13 @@ func (x *OriginCredential) GetAccessKeyId() string {
 func (x *OriginCredential) GetSecretAccessKey() string {
 	if x != nil {
 		return x.SecretAccessKey
+	}
+	return ""
+}
+
+func (x *OriginCredential) GetSecurityToken() string {
+	if x != nil {
+		return x.SecurityToken
 	}
 	return ""
 }
@@ -7494,12 +7502,13 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\rR\baccepted\x12%\n" +
 	"\x0ebatch_sequence\x18\x02 \x01(\x04R\rbatchSequence\"/\n" +
 	"\x1bGetOriginCredentialsRequest\x12\x10\n" +
-	"\x03ids\x18\x01 \x03(\tR\x03ids\"\x8c\x01\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids\"\xb3\x01\n" +
 	"\x10OriginCredential\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\"\n" +
 	"\raccess_key_id\x18\x03 \x01(\tR\vaccessKeyId\x12*\n" +
-	"\x11secret_access_key\x18\x04 \x01(\tR\x0fsecretAccessKey\"d\n" +
+	"\x11secret_access_key\x18\x04 \x01(\tR\x0fsecretAccessKey\x12%\n" +
+	"\x0esecurity_token\x18\x05 \x01(\tR\rsecurityToken\"d\n" +
 	"\x1cGetOriginCredentialsResponse\x12D\n" +
 	"\vcredentials\x18\x01 \x03(\v2\".edgeweir.node.v1.OriginCredentialR\vcredentials\"N\n" +
 	"\x10PullTasksRequest\x12\x1b\n" +

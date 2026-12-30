@@ -353,6 +353,7 @@ local function route(site, pctx, headers, host, original_path, acme)
   end
   local key_path = uripath.request_class(site).key
   if key_path then req.path = key_path end
+  req.obs_group = ngx.ctx.obs_group
   req.handed = ngx.ctx.edgeweir_found == "handed"
   if site._browser_ttl then
     -- For the browser TTL of the rule that decides the response.
@@ -451,6 +452,23 @@ local function after_ext(site, pctx, host, original_path, acme)
     var.edgeweir_origin_override = override
   end
 
+  if site._obs then
+    local ov = policy.parse_origin_header(override)
+    local group = ov and ov.group or ""
+    local pool = site._pools[group]
+    if pool and pool.obs then
+      if ov and (ov.host or ov.sni or ov.port) then return deny(400, "obs-target", "invalid origin override") end
+      if var.http_upgrade then return deny(400, "obs-upgrade", "invalid upgrade") end
+      local obs = require("edgeweir.obs")
+      local args = obs.query(var.args)
+      if not args then return deny(400, "obs-query", "invalid object query") end
+      if args ~= (var.args or "") then ngx.req.set_uri_args(args) end
+      obs.strip(headers)
+      ctx.obs_group = group
+      -- A retry may fetch another bucket, so a mixed pool cannot share one cache entry.
+      if #pool.primaries + #pool.backups > 1 then ctx.edgeweir_api_cache_bypass = true end
+    end
+  end
   var.edgeweir_site = site.id
   var.edgeweir_cache_zone = site.cache_zone
   -- The edge compresses: the origin sends (and the cache keeps) identity.

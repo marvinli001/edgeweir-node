@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -49,6 +50,11 @@ func (a *Agent) detectModules(ctx context.Context) {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
 	if dir := a.cfg.Render.LuaDir; dir != "" {
+		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "obs.lua")); err == nil && len(source) > 0 {
+			if wiring, err := os.ReadFile(filepath.Join(dir, "edgeweir", "origin.lua")); err == nil && bytes.Contains(wiring, []byte("edgeweir.obs")) {
+				features = append(features, configir.FeatureOBS)
+			}
+		}
 		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "puzzle.lua")); err == nil && len(source) > 0 {
 			features = append(features, configir.FeatureChallengeV4)
 		}

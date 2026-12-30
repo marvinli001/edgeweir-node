@@ -323,7 +323,7 @@ function _M.header_filter()
     return ngx.exit(ngx.ERROR)
   end
   compress.origin_header_filter(site)
-  if h["X-Edgeweir-Error"] then
+  if h["X-Edgeweir-Error"] or (site._obs and status >= 300 and status ~= 304) then
     -- The upper tier's own error page: never cached here.
     h["X-Accel-Expires"] = 0
   elseif ctx.chain then

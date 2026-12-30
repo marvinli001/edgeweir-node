@@ -427,6 +427,7 @@ var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", 
 // directive passes (Options.ExtraFeatures).
 const (
 	FeatureActiveHealthGRPC    = "active-health-grpc-v1"
+	FeatureOBS                 = "origin-obs-v1"
 	FeatureOriginProxyProtocol = "origin-proxy-protocol-v1"
 )
 
@@ -563,7 +564,8 @@ type Origin struct {
 	SNI        string `json:"sni,omitempty"`
 	// S3 signs requests with AWS Signature V4; the keys are filled in by
 	// the agent from GetOriginCredentials, never from the configuration.
-	S3 *S3Auth `json:"s3,omitempty"`
+	OBS *OBSAuth `json:"obs,omitempty"`
+	S3  *S3Auth  `json:"s3,omitempty"`
 	// Forbidden marks an origin whose IP literal is a special-purpose
 	// address outside the origin allow list: the data plane never connects
 	// to it (requests that only have such origins fail with 502).
@@ -647,6 +649,9 @@ func (p *Plan) CredentialRefs() map[string]uint64 {
 			}
 		}
 		for _, o := range s.Origins {
+			if o.OBS != nil {
+				refs[o.OBS.CredentialID] = o.OBS.CredentialVersion
+			}
 			if o.S3 != nil {
 				refs[o.S3.CredentialID] = o.S3.CredentialVersion
 			}
@@ -1086,7 +1091,13 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		// Origins are checked before domains so that a site skipped for
 		// lack of origins never claims domains.
 		for _, o := range s.GetOriginPool().GetOrigins() {
+			if o.GetObs() != nil && (!slices.Contains(c.GetRequiredFeatures(), FeatureOBS) || pool.GetSkipTlsVerify() || pool.GetClientCertificateId() != "" || pool.GetTlsTrust() == nodev1.OriginTlsTrust_ORIGIN_TLS_TRUST_ORIGIN_CA || pool.GetGrpc()) {
+				return nil, fmt.Errorf("%w: unsafe OBS pool", ErrRejected)
+			}
 			origin, err := buildOrigin(o)
+			if err != nil && o.GetObs() != nil {
+				return nil, fmt.Errorf("%w: invalid OBS origin", ErrRejected)
+			}
 			if err != nil {
 				warn("site %s: origin %q skipped: %v", id, o.GetId(), err)
 				continue
@@ -1420,6 +1431,10 @@ func buildOrigin(o *nodev1.Origin) (Origin, error) {
 	if weight == 0 {
 		weight = 1
 	}
+	obs, err := buildOBS(o)
+	if err != nil {
+		return Origin{}, err
+	}
 	var s3 *S3Auth
 	if a := o.GetS3(); a != nil {
 		switch {
@@ -1448,6 +1463,7 @@ func buildOrigin(o *nodev1.Origin) (Origin, error) {
 		Backup:        o.GetBackup(),
 		HostHeader:    host,
 		SNI:           sni,
+		OBS:           obs,
 		S3:            s3,
 		Group:         o.GetGroup(),
 		ProxyProtocol: pp,
@@ -1577,9 +1593,11 @@ func validHostHeader(h string) bool {
 
 // Credential is an S3 access key pair fetched from the console.
 type Credential struct {
-	Version   uint64
-	AccessKey string
-	SecretKey string
+	Version       uint64
+	AccessKey     string
+	SecretKey     string
+	SecurityToken string
+	OBS           bool
 }
 
 // AttachCredentials fills the S3 keys of every S3 origin from creds (keyed
@@ -1591,9 +1609,19 @@ func (p *Plan) AttachCredentials(creds map[string]Credential) {
 	for _, s := range p.Sites {
 		origins := s.Origins[:0]
 		for _, o := range s.Origins {
+			if o.OBS != nil {
+				c, ok := creds[o.OBS.CredentialID]
+				if !ok || !c.validOBS(o.OBS.CredentialVersion) {
+					p.Warnings = append(p.Warnings, fmt.Sprintf("site %s: OBS credential unavailable", s.ID))
+					continue
+				}
+				auth := *o.OBS
+				auth.AccessKey, auth.SecretKey, auth.SecurityToken = c.AccessKey, c.SecretKey, c.SecurityToken
+				o.OBS = &auth
+			}
 			if o.S3 != nil {
 				c, ok := creds[o.S3.CredentialID]
-				if !ok || c.Version < o.S3.CredentialVersion || c.AccessKey == "" || c.SecretKey == "" {
+				if !ok || c.OBS || c.Version < o.S3.CredentialVersion || c.AccessKey == "" || c.SecretKey == "" {
 					p.Warnings = append(p.Warnings, fmt.Sprintf("site %s: origin %q skipped: S3 credential %s (version %d) unavailable",
 						s.ID, o.ID, o.S3.CredentialID, o.S3.CredentialVersion))
 					continue

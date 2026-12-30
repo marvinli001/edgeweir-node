@@ -299,6 +299,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -313,6 +315,10 @@ http {
             proxy_set_header Connection $edgeweir_origin_connection;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -361,6 +367,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -375,6 +383,10 @@ http {
             proxy_set_header Connection $edgeweir_origin_connection;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -439,6 +451,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -453,6 +467,10 @@ http {
             proxy_set_header Connection $edgeweir_origin_connection;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -502,6 +520,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -516,6 +536,10 @@ http {
             proxy_set_header Connection $edgeweir_origin_connection;
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -582,6 +606,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -597,6 +623,10 @@ http {
             proxy_http_version 2;
             proxy_set_header Host $edgeweir_upstream_host;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -645,6 +675,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -660,6 +692,10 @@ http {
             proxy_http_version 2;
             proxy_set_header Host $edgeweir_upstream_host;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -725,6 +761,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -740,6 +778,10 @@ http {
             proxy_http_version 2;
             proxy_set_header Host $edgeweir_upstream_host;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -789,6 +831,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -804,6 +848,10 @@ http {
             proxy_http_version 2;
             proxy_set_header Host $edgeweir_upstream_host;
             proxy_set_header Authorization $edgeweir_authorization;
+            proxy_set_header Date $edgeweir_date;
+            proxy_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            proxy_hide_header X-Obs-Security-Token;
+            proxy_hide_header Authorization;
             proxy_set_header X-Amz-Date $edgeweir_amz_date;
             proxy_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             proxy_set_header X-Edgeweir-Site "";
@@ -875,6 +923,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -888,6 +938,10 @@ http {
             grpc_pass $edgeweir_grpc_scheme://edgeweir_balancer_grpc;
             grpc_set_header Host $edgeweir_upstream_host;
             grpc_set_header Authorization $edgeweir_authorization;
+            grpc_set_header Date $edgeweir_date;
+            grpc_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            grpc_hide_header X-Obs-Security-Token;
+            grpc_hide_header Authorization;
             grpc_set_header X-Amz-Date $edgeweir_amz_date;
             grpc_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             grpc_set_header X-Edgeweir-Site "";
@@ -936,6 +990,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -949,6 +1005,10 @@ http {
             grpc_pass $edgeweir_grpc_scheme://edgeweir_balancer_grpc;
             grpc_set_header Host $edgeweir_upstream_host;
             grpc_set_header Authorization $edgeweir_authorization;
+            grpc_set_header Date $edgeweir_date;
+            grpc_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            grpc_hide_header X-Obs-Security-Token;
+            grpc_hide_header Authorization;
             grpc_set_header X-Amz-Date $edgeweir_amz_date;
             grpc_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             grpc_set_header X-Edgeweir-Site "";
@@ -1019,6 +1079,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -1032,6 +1094,10 @@ http {
             grpc_pass $edgeweir_grpc_scheme://edgeweir_balancer_grpc;
             grpc_set_header Host $edgeweir_upstream_host;
             grpc_set_header Authorization $edgeweir_authorization;
+            grpc_set_header Date $edgeweir_date;
+            grpc_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            grpc_hide_header X-Obs-Security-Token;
+            grpc_hide_header Authorization;
             grpc_set_header X-Amz-Date $edgeweir_amz_date;
             grpc_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             grpc_set_header X-Edgeweir-Site "";
@@ -1081,6 +1147,8 @@ http {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "missing";
@@ -1094,6 +1162,10 @@ http {
             grpc_pass $edgeweir_grpc_scheme://edgeweir_balancer_grpc;
             grpc_set_header Host $edgeweir_upstream_host;
             grpc_set_header Authorization $edgeweir_authorization;
+            grpc_set_header Date $edgeweir_date;
+            grpc_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            grpc_hide_header X-Obs-Security-Token;
+            grpc_hide_header Authorization;
             grpc_set_header X-Amz-Date $edgeweir_amz_date;
             grpc_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             grpc_set_header X-Edgeweir-Site "";

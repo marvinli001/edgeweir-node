@@ -463,6 +463,7 @@ function _M.prepare(s, cfg)
       pool = { primaries = {}, backups = {}, pw = 0, bw = 0 }
       pools[group] = pool
     end
+    if o.obs then pool.obs, s._obs = true, true end
     if o.backup == true then
       pool.backups[#pool.backups + 1] = o
       pool.bw = pool.bw + w
