@@ -69,7 +69,7 @@ http {
             ipv6 = true,
             -- Identifies this file; GET /v1/status reports it, so the agent
             -- can tell that a reload really loaded it.
-            conf_id = "ac1d906db955eec6",
+            conf_id = "66d994507f83f5b2",
             -- Empty when the agent serves no GeoIP database (edgeweir.geoip).
             geoip_socket = "/run/edgeweir-node/control.sock.geo",
             -- The agent's socket for PURGE requests (edgeweir.purgemethod).

@@ -70,7 +70,7 @@ pin-check: ## Fail if an image or GitHub Action is referenced by a movable tag
 
 .PHONY: lua-test
 lua-test: ## Run Lua unit tests with resty inside the OpenResty image
-	docker run --rm -v "$(CURDIR)/lua:/lua:ro" -v "$(CURDIR)/test/lua:/t:ro" -v "$(CURDIR)/examples:/examples:ro" $(OPENRESTY_FAT) sh -c '\
+	docker run --rm --network none -v "$(CURDIR)/lua:/lua:ro" -v "$(CURDIR)/test/lua:/t:ro" -v "$(CURDIR)/examples:/examples:ro" $(OPENRESTY_FAT) sh -c '\
 		resty -I /lua --shdict "edgeweir_sites 4m" --shdict "edgeweir_meta 1m" --shdict "edgeweir_stats 4m" \
 			--shdict "edgeweir_purge 4m" --shdict "edgeweir_health 1m" --shdict "edgeweir_policy_logs 1m" --shdict "edgeweir_topstats 4m" \
 			--shdict "edgeweir_bans 4m" --shdict "edgeweir_tags 1m" --shdict "edgeweir_purge_rate 1m" /t/run.lua && \
