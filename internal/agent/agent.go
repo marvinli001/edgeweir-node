@@ -288,6 +288,7 @@ type Agent struct {
 	// tierLatency holds the round trip times to the tiered cache's latency
 	// targets (tierLatencyLoop).
 	tierLatency tierLatencies
+	tierPaths   pathProbes
 	lkg         configstore.Store
 	// stopRun stops Run with a cause (set while Run runs).
 	stopRun context.CancelCauseFunc
@@ -624,6 +625,7 @@ func (a *Agent) run(parent context.Context) error {
 	spawn("kernel", a.kernelLoop)
 	spawn("captchas", a.captchaLoop)
 	spawn("tierlatency", a.tierLatencyLoop)
+	spawn("tierpaths", a.pathLoop)
 	spawn("extensions", a.extensionLoop)
 	spawn("public-address", a.publicAddressLoop)
 

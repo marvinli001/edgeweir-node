@@ -2633,6 +2633,9 @@ type ReportStatusResponse struct {
 	// Empty when it has no public address. The node reports where it is in
 	// the next ReportStatusRequest.location.
 	LocateAddress string `protobuf:"bytes,8,opt,name=locate_address,json=locateAddress,proto3" json:"locate_address,omitempty"`
+	// tier-path-v1: private to this node, expires after 90s without a heartbeat.
+	// At most three upper tiers, plus configured origin targets.
+	TierProbes    []*TierLatencyTarget `protobuf:"bytes,9,rep,name=tier_probes,json=tierProbes,proto3" json:"tier_probes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2721,6 +2724,13 @@ func (x *ReportStatusResponse) GetLocateAddress() string {
 		return x.LocateAddress
 	}
 	return ""
+}
+
+func (x *ReportStatusResponse) GetTierProbes() []*TierLatencyTarget {
+	if x != nil {
+		return x.TierProbes
+	}
+	return nil
 }
 
 // MinuteStats is traffic of one site during one minute on one node.
@@ -6551,9 +6561,19 @@ type TierLatency struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TargetId string                 `protobuf:"bytes,1,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
 	// 0 when no attempt connected.
-	RttMs         uint32                 `protobuf:"varint,2,opt,name=rtt_ms,json=rttMs,proto3" json:"rtt_ms,omitempty"`
-	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
-	MeasuredAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=measured_at,json=measuredAt,proto3" json:"measured_at,omitempty"`
+	RttMs      uint32                 `protobuf:"varint,2,opt,name=rtt_ms,json=rttMs,proto3" json:"rtt_ms,omitempty"`
+	Ok         bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`
+	MeasuredAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=measured_at,json=measuredAt,proto3" json:"measured_at,omitempty"`
+	// Empty for legacy measurements. TCP samples are oldest first over five minutes.
+	PlanVersion   string             `protobuf:"bytes,5,opt,name=plan_version,json=planVersion,proto3" json:"plan_version,omitempty"`
+	UpperNodeId   string             `protobuf:"bytes,6,opt,name=upper_node_id,json=upperNodeId,proto3" json:"upper_node_id,omitempty"`
+	AddressFamily uint32             `protobuf:"varint,7,opt,name=address_family,json=addressFamily,proto3" json:"address_family,omitempty"`
+	Attempts      uint32             `protobuf:"varint,8,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	Successes     uint32             `protobuf:"varint,9,opt,name=successes,proto3" json:"successes,omitempty"`
+	LatencyP50Ms  uint32             `protobuf:"varint,10,opt,name=latency_p50_ms,json=latencyP50Ms,proto3" json:"latency_p50_ms,omitempty"`
+	JitterMs      float64            `protobuf:"fixed64,11,opt,name=jitter_ms,json=jitterMs,proto3" json:"jitter_ms,omitempty"`
+	FailureRatio  float64            `protobuf:"fixed64,12,opt,name=failure_ratio,json=failureRatio,proto3" json:"failure_ratio,omitempty"`
+	Samples       []*TierProbeSample `protobuf:"bytes,13,rep,name=samples,proto3" json:"samples,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6616,6 +6636,123 @@ func (x *TierLatency) GetMeasuredAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *TierLatency) GetPlanVersion() string {
+	if x != nil {
+		return x.PlanVersion
+	}
+	return ""
+}
+
+func (x *TierLatency) GetUpperNodeId() string {
+	if x != nil {
+		return x.UpperNodeId
+	}
+	return ""
+}
+
+func (x *TierLatency) GetAddressFamily() uint32 {
+	if x != nil {
+		return x.AddressFamily
+	}
+	return 0
+}
+
+func (x *TierLatency) GetAttempts() uint32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *TierLatency) GetSuccesses() uint32 {
+	if x != nil {
+		return x.Successes
+	}
+	return 0
+}
+
+func (x *TierLatency) GetLatencyP50Ms() uint32 {
+	if x != nil {
+		return x.LatencyP50Ms
+	}
+	return 0
+}
+
+func (x *TierLatency) GetJitterMs() float64 {
+	if x != nil {
+		return x.JitterMs
+	}
+	return 0
+}
+
+func (x *TierLatency) GetFailureRatio() float64 {
+	if x != nil {
+		return x.FailureRatio
+	}
+	return 0
+}
+
+func (x *TierLatency) GetSamples() []*TierProbeSample {
+	if x != nil {
+		return x.Samples
+	}
+	return nil
+}
+
+// TierProbeSample is one TCP connection attempt, never a cache response.
+type TierProbeSample struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	MeasuredAt *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=measured_at,json=measuredAt,proto3" json:"measured_at,omitempty"`
+	// Zero denotes failure, never a timed sample.
+	RttMs         uint32 `protobuf:"varint,2,opt,name=rtt_ms,json=rttMs,proto3" json:"rtt_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TierProbeSample) Reset() {
+	*x = TierProbeSample{}
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TierProbeSample) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TierProbeSample) ProtoMessage() {}
+
+func (x *TierProbeSample) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TierProbeSample.ProtoReflect.Descriptor instead.
+func (*TierProbeSample) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *TierProbeSample) GetMeasuredAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.MeasuredAt
+	}
+	return nil
+}
+
+func (x *TierProbeSample) GetRttMs() uint32 {
+	if x != nil {
+		return x.RttMs
+	}
+	return 0
+}
+
 // GetExtensionPackageRequest names a package by digest.
 type GetExtensionPackageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6630,7 +6767,7 @@ type GetExtensionPackageRequest struct {
 
 func (x *GetExtensionPackageRequest) Reset() {
 	*x = GetExtensionPackageRequest{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[73]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6642,7 +6779,7 @@ func (x *GetExtensionPackageRequest) String() string {
 func (*GetExtensionPackageRequest) ProtoMessage() {}
 
 func (x *GetExtensionPackageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[73]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6655,7 +6792,7 @@ func (x *GetExtensionPackageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionPackageRequest.ProtoReflect.Descriptor instead.
 func (*GetExtensionPackageRequest) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{73}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *GetExtensionPackageRequest) GetSha256() string {
@@ -6685,7 +6822,7 @@ type GetExtensionPackageResponse struct {
 
 func (x *GetExtensionPackageResponse) Reset() {
 	*x = GetExtensionPackageResponse{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[74]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6697,7 +6834,7 @@ func (x *GetExtensionPackageResponse) String() string {
 func (*GetExtensionPackageResponse) ProtoMessage() {}
 
 func (x *GetExtensionPackageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[74]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6710,7 +6847,7 @@ func (x *GetExtensionPackageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionPackageResponse.ProtoReflect.Descriptor instead.
 func (*GetExtensionPackageResponse) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{74}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *GetExtensionPackageResponse) GetPackage() []byte {
@@ -6737,7 +6874,7 @@ type GetExtensionSecretsRequest struct {
 
 func (x *GetExtensionSecretsRequest) Reset() {
 	*x = GetExtensionSecretsRequest{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[75]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6749,7 +6886,7 @@ func (x *GetExtensionSecretsRequest) String() string {
 func (*GetExtensionSecretsRequest) ProtoMessage() {}
 
 func (x *GetExtensionSecretsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[75]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6762,7 +6899,7 @@ func (x *GetExtensionSecretsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionSecretsRequest.ProtoReflect.Descriptor instead.
 func (*GetExtensionSecretsRequest) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{75}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *GetExtensionSecretsRequest) GetIds() []string {
@@ -6783,7 +6920,7 @@ type GetExtensionSecretsResponse struct {
 
 func (x *GetExtensionSecretsResponse) Reset() {
 	*x = GetExtensionSecretsResponse{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[76]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6795,7 +6932,7 @@ func (x *GetExtensionSecretsResponse) String() string {
 func (*GetExtensionSecretsResponse) ProtoMessage() {}
 
 func (x *GetExtensionSecretsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[76]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6808,7 +6945,7 @@ func (x *GetExtensionSecretsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionSecretsResponse.ProtoReflect.Descriptor instead.
 func (*GetExtensionSecretsResponse) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{76}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *GetExtensionSecretsResponse) GetSecrets() []*ExtensionSecret {
@@ -6833,7 +6970,7 @@ type ExtensionSecret struct {
 
 func (x *ExtensionSecret) Reset() {
 	*x = ExtensionSecret{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[77]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6845,7 +6982,7 @@ func (x *ExtensionSecret) String() string {
 func (*ExtensionSecret) ProtoMessage() {}
 
 func (x *ExtensionSecret) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[77]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6858,7 +6995,7 @@ func (x *ExtensionSecret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionSecret.ProtoReflect.Descriptor instead.
 func (*ExtensionSecret) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{77}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *ExtensionSecret) GetId() string {
@@ -6903,7 +7040,7 @@ type GetExtensionDataRequest struct {
 
 func (x *GetExtensionDataRequest) Reset() {
 	*x = GetExtensionDataRequest{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[78]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6915,7 +7052,7 @@ func (x *GetExtensionDataRequest) String() string {
 func (*GetExtensionDataRequest) ProtoMessage() {}
 
 func (x *GetExtensionDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[78]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6928,7 +7065,7 @@ func (x *GetExtensionDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionDataRequest.ProtoReflect.Descriptor instead.
 func (*GetExtensionDataRequest) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{78}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GetExtensionDataRequest) GetExtensionId() string {
@@ -6970,7 +7107,7 @@ type GetExtensionDataResponse struct {
 
 func (x *GetExtensionDataResponse) Reset() {
 	*x = GetExtensionDataResponse{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[79]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6982,7 +7119,7 @@ func (x *GetExtensionDataResponse) String() string {
 func (*GetExtensionDataResponse) ProtoMessage() {}
 
 func (x *GetExtensionDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[79]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6995,7 +7132,7 @@ func (x *GetExtensionDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetExtensionDataResponse.ProtoReflect.Descriptor instead.
 func (*GetExtensionDataResponse) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{79}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *GetExtensionDataResponse) GetData() []byte {
@@ -7027,8 +7164,10 @@ type ExtensionStatus struct {
 	// and how often a worker tripped the extension.
 	Faults uint64 `protobuf:"varint,6,opt,name=faults,proto3" json:"faults,omitempty"`
 	Trips  uint64 `protobuf:"varint,7,opt,name=trips,proto3" json:"trips,omitempty"`
-	// JSON object, at most 4 KiB: "sidecar" {state, restarts, last_exit,
-	// since, status} and "listeners" (extension version 1.1).
+	// JSON object: "sidecar" {state, restarts, last_exit, since, status,
+	// isolated} and "listeners", up to 4 KiB. Optional sidecar.receipts
+	// maps at most 512 site UUIDs to loaded SHA-256 digests (lowercase
+	// hex). The entire object including receipts is at most 64 KiB.
 	DetailsJson   string `protobuf:"bytes,8,opt,name=details_json,json=detailsJson,proto3" json:"details_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7036,7 +7175,7 @@ type ExtensionStatus struct {
 
 func (x *ExtensionStatus) Reset() {
 	*x = ExtensionStatus{}
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[80]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7048,7 +7187,7 @@ func (x *ExtensionStatus) String() string {
 func (*ExtensionStatus) ProtoMessage() {}
 
 func (x *ExtensionStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_node_proto_msgTypes[80]
+	mi := &file_edgeweir_node_v1_node_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7061,7 +7200,7 @@ func (x *ExtensionStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionStatus.ProtoReflect.Descriptor instead.
 func (*ExtensionStatus) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{80}
+	return file_edgeweir_node_v1_node_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ExtensionStatus) GetId() string {
@@ -7292,7 +7431,7 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	" \x01(\x0e2$.edgeweir.node.v1.OriginHealthSourceR\x06source\x1aB\n" +
 	"\x14LastErrorParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x81\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xc7\x03\n" +
 	"\x14ReportStatusResponse\x12'\n" +
 	"\x0flatest_revision\x18\x01 \x01(\x04R\x0elatestRevision\x12+\n" +
 	"\x11renew_certificate\x18\x02 \x01(\bR\x10renewCertificate\x126\n" +
@@ -7301,7 +7440,9 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	"\x05probe\x18\x05 \x01(\bR\x05probe\x12:\n" +
 	"\achannel\x18\x06 \x01(\v2 .edgeweir.node.v1.ChannelAddressR\achannel\x12=\n" +
 	"\fconsole_time\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\vconsoleTime\x12%\n" +
-	"\x0elocate_address\x18\b \x01(\tR\rlocateAddress\"\x97\x15\n" +
+	"\x0elocate_address\x18\b \x01(\tR\rlocateAddress\x12D\n" +
+	"\vtier_probes\x18\t \x03(\v2#.edgeweir.node.v1.TierLatencyTargetR\n" +
+	"tierProbes\"\x97\x15\n" +
 	"\vMinuteStats\x122\n" +
 	"\x06minute\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06minute\x12\x17\n" +
 	"\asite_id\x18\x02 \x01(\tR\x06siteId\x12\x1a\n" +
@@ -7657,13 +7798,27 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	"\x1bReportSecurityEventsRequest\x127\n" +
 	"\x06events\x18\x01 \x03(\v2\x1f.edgeweir.node.v1.SecurityEventR\x06events\":\n" +
 	"\x1cReportSecurityEventsResponse\x12\x1a\n" +
-	"\baccepted\x18\x01 \x01(\rR\baccepted\"\x8e\x01\n" +
+	"\baccepted\x18\x01 \x01(\rR\baccepted\"\xdb\x03\n" +
 	"\vTierLatency\x12\x1b\n" +
 	"\ttarget_id\x18\x01 \x01(\tR\btargetId\x12\x15\n" +
 	"\x06rtt_ms\x18\x02 \x01(\rR\x05rttMs\x12\x0e\n" +
 	"\x02ok\x18\x03 \x01(\bR\x02ok\x12;\n" +
 	"\vmeasured_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"measuredAt\"L\n" +
+	"measuredAt\x12!\n" +
+	"\fplan_version\x18\x05 \x01(\tR\vplanVersion\x12\"\n" +
+	"\rupper_node_id\x18\x06 \x01(\tR\vupperNodeId\x12%\n" +
+	"\x0eaddress_family\x18\a \x01(\rR\raddressFamily\x12\x1a\n" +
+	"\battempts\x18\b \x01(\rR\battempts\x12\x1c\n" +
+	"\tsuccesses\x18\t \x01(\rR\tsuccesses\x12$\n" +
+	"\x0elatency_p50_ms\x18\n" +
+	" \x01(\rR\flatencyP50Ms\x12\x1b\n" +
+	"\tjitter_ms\x18\v \x01(\x01R\bjitterMs\x12#\n" +
+	"\rfailure_ratio\x18\f \x01(\x01R\ffailureRatio\x12;\n" +
+	"\asamples\x18\r \x03(\v2!.edgeweir.node.v1.TierProbeSampleR\asamples\"e\n" +
+	"\x0fTierProbeSample\x12;\n" +
+	"\vmeasured_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"measuredAt\x12\x15\n" +
+	"\x06rtt_ms\x18\x02 \x01(\rR\x05rttMs\"L\n" +
 	"\x1aGetExtensionPackageRequest\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x04R\x06offset\"M\n" +
@@ -7787,7 +7942,7 @@ func file_edgeweir_node_v1_node_proto_rawDescGZIP() []byte {
 }
 
 var file_edgeweir_node_v1_node_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_edgeweir_node_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 96)
+var file_edgeweir_node_v1_node_proto_msgTypes = make([]protoimpl.MessageInfo, 97)
 var file_edgeweir_node_v1_node_proto_goTypes = []any{
 	(WatchEvent)(0),                      // 0: edgeweir.node.v1.WatchEvent
 	(ApplyState)(0),                      // 1: edgeweir.node.v1.ApplyState
@@ -7872,196 +8027,201 @@ var file_edgeweir_node_v1_node_proto_goTypes = []any{
 	(*ReportSecurityEventsRequest)(nil),  // 80: edgeweir.node.v1.ReportSecurityEventsRequest
 	(*ReportSecurityEventsResponse)(nil), // 81: edgeweir.node.v1.ReportSecurityEventsResponse
 	(*TierLatency)(nil),                  // 82: edgeweir.node.v1.TierLatency
-	(*GetExtensionPackageRequest)(nil),   // 83: edgeweir.node.v1.GetExtensionPackageRequest
-	(*GetExtensionPackageResponse)(nil),  // 84: edgeweir.node.v1.GetExtensionPackageResponse
-	(*GetExtensionSecretsRequest)(nil),   // 85: edgeweir.node.v1.GetExtensionSecretsRequest
-	(*GetExtensionSecretsResponse)(nil),  // 86: edgeweir.node.v1.GetExtensionSecretsResponse
-	(*ExtensionSecret)(nil),              // 87: edgeweir.node.v1.ExtensionSecret
-	(*GetExtensionDataRequest)(nil),      // 88: edgeweir.node.v1.GetExtensionDataRequest
-	(*GetExtensionDataResponse)(nil),     // 89: edgeweir.node.v1.GetExtensionDataResponse
-	(*ExtensionStatus)(nil),              // 90: edgeweir.node.v1.ExtensionStatus
-	nil,                                  // 91: edgeweir.node.v1.OriginHealth.LastErrorParamsEntry
-	nil,                                  // 92: edgeweir.node.v1.MinuteStats.StatusCodesEntry
-	nil,                                  // 93: edgeweir.node.v1.MinuteStats.BrowsersEntry
-	nil,                                  // 94: edgeweir.node.v1.MinuteStats.OperatingSystemsEntry
-	nil,                                  // 95: edgeweir.node.v1.MinuteStats.DevicesEntry
-	nil,                                  // 96: edgeweir.node.v1.MinuteStats.HttpVersionsEntry
-	nil,                                  // 97: edgeweir.node.v1.MinuteStats.TlsVersionsEntry
-	nil,                                  // 98: edgeweir.node.v1.MinuteStats.BlockReasonsEntry
-	nil,                                  // 99: edgeweir.node.v1.MinuteStats.ChallengeOutcomesEntry
-	nil,                                  // 100: edgeweir.node.v1.MinuteStats.TierFetchesEntry
-	nil,                                  // 101: edgeweir.node.v1.MinuteStats.TierServedEntry
-	nil,                                  // 102: edgeweir.node.v1.MinuteStats.ExtCountersEntry
-	nil,                                  // 103: edgeweir.node.v1.ReportTaskResultRequest.ErrorParamsEntry
-	nil,                                  // 104: edgeweir.node.v1.AccessLog.HeadersEntry
-	nil,                                  // 105: edgeweir.node.v1.AccessLog.ExtEntry
-	(*ChannelAddress)(nil),               // 106: edgeweir.node.v1.ChannelAddress
-	(*timestamppb.Timestamp)(nil),        // 107: google.protobuf.Timestamp
-	(*NodeConfig)(nil),                   // 108: edgeweir.node.v1.NodeConfig
-	(*NodeConfigDiff)(nil),               // 109: edgeweir.node.v1.NodeConfigDiff
-	(*ChannelStatus)(nil),                // 110: edgeweir.node.v1.ChannelStatus
-	(*DebugLogsTask)(nil),                // 111: edgeweir.node.v1.DebugLogsTask
-	(*ReportNodeLogsRequest)(nil),        // 112: edgeweir.node.v1.ReportNodeLogsRequest
-	(*UploadDebugLogsRequest)(nil),       // 113: edgeweir.node.v1.UploadDebugLogsRequest
-	(*ReportNodeLogsResponse)(nil),       // 114: edgeweir.node.v1.ReportNodeLogsResponse
-	(*UploadDebugLogsResponse)(nil),      // 115: edgeweir.node.v1.UploadDebugLogsResponse
+	(*TierProbeSample)(nil),              // 83: edgeweir.node.v1.TierProbeSample
+	(*GetExtensionPackageRequest)(nil),   // 84: edgeweir.node.v1.GetExtensionPackageRequest
+	(*GetExtensionPackageResponse)(nil),  // 85: edgeweir.node.v1.GetExtensionPackageResponse
+	(*GetExtensionSecretsRequest)(nil),   // 86: edgeweir.node.v1.GetExtensionSecretsRequest
+	(*GetExtensionSecretsResponse)(nil),  // 87: edgeweir.node.v1.GetExtensionSecretsResponse
+	(*ExtensionSecret)(nil),              // 88: edgeweir.node.v1.ExtensionSecret
+	(*GetExtensionDataRequest)(nil),      // 89: edgeweir.node.v1.GetExtensionDataRequest
+	(*GetExtensionDataResponse)(nil),     // 90: edgeweir.node.v1.GetExtensionDataResponse
+	(*ExtensionStatus)(nil),              // 91: edgeweir.node.v1.ExtensionStatus
+	nil,                                  // 92: edgeweir.node.v1.OriginHealth.LastErrorParamsEntry
+	nil,                                  // 93: edgeweir.node.v1.MinuteStats.StatusCodesEntry
+	nil,                                  // 94: edgeweir.node.v1.MinuteStats.BrowsersEntry
+	nil,                                  // 95: edgeweir.node.v1.MinuteStats.OperatingSystemsEntry
+	nil,                                  // 96: edgeweir.node.v1.MinuteStats.DevicesEntry
+	nil,                                  // 97: edgeweir.node.v1.MinuteStats.HttpVersionsEntry
+	nil,                                  // 98: edgeweir.node.v1.MinuteStats.TlsVersionsEntry
+	nil,                                  // 99: edgeweir.node.v1.MinuteStats.BlockReasonsEntry
+	nil,                                  // 100: edgeweir.node.v1.MinuteStats.ChallengeOutcomesEntry
+	nil,                                  // 101: edgeweir.node.v1.MinuteStats.TierFetchesEntry
+	nil,                                  // 102: edgeweir.node.v1.MinuteStats.TierServedEntry
+	nil,                                  // 103: edgeweir.node.v1.MinuteStats.ExtCountersEntry
+	nil,                                  // 104: edgeweir.node.v1.ReportTaskResultRequest.ErrorParamsEntry
+	nil,                                  // 105: edgeweir.node.v1.AccessLog.HeadersEntry
+	nil,                                  // 106: edgeweir.node.v1.AccessLog.ExtEntry
+	(*ChannelAddress)(nil),               // 107: edgeweir.node.v1.ChannelAddress
+	(*timestamppb.Timestamp)(nil),        // 108: google.protobuf.Timestamp
+	(*NodeConfig)(nil),                   // 109: edgeweir.node.v1.NodeConfig
+	(*NodeConfigDiff)(nil),               // 110: edgeweir.node.v1.NodeConfigDiff
+	(*ChannelStatus)(nil),                // 111: edgeweir.node.v1.ChannelStatus
+	(*TierLatencyTarget)(nil),            // 112: edgeweir.node.v1.TierLatencyTarget
+	(*DebugLogsTask)(nil),                // 113: edgeweir.node.v1.DebugLogsTask
+	(*ReportNodeLogsRequest)(nil),        // 114: edgeweir.node.v1.ReportNodeLogsRequest
+	(*UploadDebugLogsRequest)(nil),       // 115: edgeweir.node.v1.UploadDebugLogsRequest
+	(*ReportNodeLogsResponse)(nil),       // 116: edgeweir.node.v1.ReportNodeLogsResponse
+	(*UploadDebugLogsResponse)(nil),      // 117: edgeweir.node.v1.UploadDebugLogsResponse
 }
 var file_edgeweir_node_v1_node_proto_depIdxs = []int32{
-	106, // 0: edgeweir.node.v1.CheckChannelResponse.channel:type_name -> edgeweir.node.v1.ChannelAddress
-	107, // 1: edgeweir.node.v1.CheckChannelResponse.console_time:type_name -> google.protobuf.Timestamp
+	107, // 0: edgeweir.node.v1.CheckChannelResponse.channel:type_name -> edgeweir.node.v1.ChannelAddress
+	108, // 1: edgeweir.node.v1.CheckChannelResponse.console_time:type_name -> google.protobuf.Timestamp
 	16,  // 2: edgeweir.node.v1.GetCertificatesResponse.certificates:type_name -> edgeweir.node.v1.CertificateMaterial
 	14,  // 3: edgeweir.node.v1.EnrollRequest.info:type_name -> edgeweir.node.v1.NodeInfo
-	107, // 4: edgeweir.node.v1.EnrollResponse.not_after:type_name -> google.protobuf.Timestamp
-	107, // 5: edgeweir.node.v1.RenewCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
+	108, // 4: edgeweir.node.v1.EnrollResponse.not_after:type_name -> google.protobuf.Timestamp
+	108, // 5: edgeweir.node.v1.RenewCertificateResponse.not_after:type_name -> google.protobuf.Timestamp
 	0,   // 6: edgeweir.node.v1.WatchConfigResponse.event:type_name -> edgeweir.node.v1.WatchEvent
-	108, // 7: edgeweir.node.v1.GetConfigResponse.snapshot:type_name -> edgeweir.node.v1.NodeConfig
-	109, // 8: edgeweir.node.v1.GetConfigResponse.diff:type_name -> edgeweir.node.v1.NodeConfigDiff
-	107, // 9: edgeweir.node.v1.GetConfigResponse.generated_at:type_name -> google.protobuf.Timestamp
+	109, // 7: edgeweir.node.v1.GetConfigResponse.snapshot:type_name -> edgeweir.node.v1.NodeConfig
+	110, // 8: edgeweir.node.v1.GetConfigResponse.diff:type_name -> edgeweir.node.v1.NodeConfigDiff
+	108, // 9: edgeweir.node.v1.GetConfigResponse.generated_at:type_name -> google.protobuf.Timestamp
 	1,   // 10: edgeweir.node.v1.ReportStatusRequest.state:type_name -> edgeweir.node.v1.ApplyState
 	14,  // 11: edgeweir.node.v1.ReportStatusRequest.info:type_name -> edgeweir.node.v1.NodeInfo
-	107, // 12: edgeweir.node.v1.ReportStatusRequest.applied_at:type_name -> google.protobuf.Timestamp
-	107, // 13: edgeweir.node.v1.ReportStatusRequest.certificate_not_after:type_name -> google.protobuf.Timestamp
+	108, // 12: edgeweir.node.v1.ReportStatusRequest.applied_at:type_name -> google.protobuf.Timestamp
+	108, // 13: edgeweir.node.v1.ReportStatusRequest.certificate_not_after:type_name -> google.protobuf.Timestamp
 	35,  // 14: edgeweir.node.v1.ReportStatusRequest.origin_health:type_name -> edgeweir.node.v1.OriginHealth
 	34,  // 15: edgeweir.node.v1.ReportStatusRequest.bans:type_name -> edgeweir.node.v1.BanStatus
 	33,  // 16: edgeweir.node.v1.ReportStatusRequest.security:type_name -> edgeweir.node.v1.SiteSecurity
 	30,  // 17: edgeweir.node.v1.ReportStatusRequest.metrics:type_name -> edgeweir.node.v1.NodeMetrics
 	29,  // 18: edgeweir.node.v1.ReportStatusRequest.cache_usage:type_name -> edgeweir.node.v1.CacheZoneUsage
 	28,  // 19: edgeweir.node.v1.ReportStatusRequest.certificate_failures:type_name -> edgeweir.node.v1.CertificateFailure
-	110, // 20: edgeweir.node.v1.ReportStatusRequest.channel:type_name -> edgeweir.node.v1.ChannelStatus
+	111, // 20: edgeweir.node.v1.ReportStatusRequest.channel:type_name -> edgeweir.node.v1.ChannelStatus
 	27,  // 21: edgeweir.node.v1.ReportStatusRequest.location:type_name -> edgeweir.node.v1.NodeLocation
 	82,  // 22: edgeweir.node.v1.ReportStatusRequest.tier_latencies:type_name -> edgeweir.node.v1.TierLatency
-	90,  // 23: edgeweir.node.v1.ReportStatusRequest.extensions:type_name -> edgeweir.node.v1.ExtensionStatus
-	107, // 24: edgeweir.node.v1.CacheZoneUsage.measured_at:type_name -> google.protobuf.Timestamp
+	91,  // 23: edgeweir.node.v1.ReportStatusRequest.extensions:type_name -> edgeweir.node.v1.ExtensionStatus
+	108, // 24: edgeweir.node.v1.CacheZoneUsage.measured_at:type_name -> google.protobuf.Timestamp
 	31,  // 25: edgeweir.node.v1.NodeMetrics.network:type_name -> edgeweir.node.v1.NetworkCounters
-	107, // 26: edgeweir.node.v1.NetworkCounters.sampled_at:type_name -> google.protobuf.Timestamp
+	108, // 26: edgeweir.node.v1.NetworkCounters.sampled_at:type_name -> google.protobuf.Timestamp
 	32,  // 27: edgeweir.node.v1.NetworkCounters.interfaces:type_name -> edgeweir.node.v1.InterfaceCounters
-	107, // 28: edgeweir.node.v1.OriginHealth.last_failure_at:type_name -> google.protobuf.Timestamp
-	107, // 29: edgeweir.node.v1.OriginHealth.down_until:type_name -> google.protobuf.Timestamp
-	91,  // 30: edgeweir.node.v1.OriginHealth.last_error_params:type_name -> edgeweir.node.v1.OriginHealth.LastErrorParamsEntry
+	108, // 28: edgeweir.node.v1.OriginHealth.last_failure_at:type_name -> google.protobuf.Timestamp
+	108, // 29: edgeweir.node.v1.OriginHealth.down_until:type_name -> google.protobuf.Timestamp
+	92,  // 30: edgeweir.node.v1.OriginHealth.last_error_params:type_name -> edgeweir.node.v1.OriginHealth.LastErrorParamsEntry
 	2,   // 31: edgeweir.node.v1.OriginHealth.source:type_name -> edgeweir.node.v1.OriginHealthSource
-	106, // 32: edgeweir.node.v1.ReportStatusResponse.channel:type_name -> edgeweir.node.v1.ChannelAddress
-	107, // 33: edgeweir.node.v1.ReportStatusResponse.console_time:type_name -> google.protobuf.Timestamp
-	107, // 34: edgeweir.node.v1.MinuteStats.minute:type_name -> google.protobuf.Timestamp
-	92,  // 35: edgeweir.node.v1.MinuteStats.status_codes:type_name -> edgeweir.node.v1.MinuteStats.StatusCodesEntry
-	43,  // 36: edgeweir.node.v1.MinuteStats.top_urls:type_name -> edgeweir.node.v1.TopCounter
-	43,  // 37: edgeweir.node.v1.MinuteStats.top_ips:type_name -> edgeweir.node.v1.TopCounter
-	43,  // 38: edgeweir.node.v1.MinuteStats.waf_rules:type_name -> edgeweir.node.v1.TopCounter
-	43,  // 39: edgeweir.node.v1.MinuteStats.logged_rules:type_name -> edgeweir.node.v1.TopCounter
-	41,  // 40: edgeweir.node.v1.MinuteStats.countries:type_name -> edgeweir.node.v1.CountryCounter
-	42,  // 41: edgeweir.node.v1.MinuteStats.asns:type_name -> edgeweir.node.v1.AsnCounter
-	43,  // 42: edgeweir.node.v1.MinuteStats.referers:type_name -> edgeweir.node.v1.TopCounter
-	93,  // 43: edgeweir.node.v1.MinuteStats.browsers:type_name -> edgeweir.node.v1.MinuteStats.BrowsersEntry
-	94,  // 44: edgeweir.node.v1.MinuteStats.operating_systems:type_name -> edgeweir.node.v1.MinuteStats.OperatingSystemsEntry
-	95,  // 45: edgeweir.node.v1.MinuteStats.devices:type_name -> edgeweir.node.v1.MinuteStats.DevicesEntry
-	96,  // 46: edgeweir.node.v1.MinuteStats.http_versions:type_name -> edgeweir.node.v1.MinuteStats.HttpVersionsEntry
-	97,  // 47: edgeweir.node.v1.MinuteStats.tls_versions:type_name -> edgeweir.node.v1.MinuteStats.TlsVersionsEntry
-	98,  // 48: edgeweir.node.v1.MinuteStats.block_reasons:type_name -> edgeweir.node.v1.MinuteStats.BlockReasonsEntry
-	40,  // 49: edgeweir.node.v1.MinuteStats.origins:type_name -> edgeweir.node.v1.OriginCounter
-	99,  // 50: edgeweir.node.v1.MinuteStats.challenge_outcomes:type_name -> edgeweir.node.v1.MinuteStats.ChallengeOutcomesEntry
-	38,  // 51: edgeweir.node.v1.MinuteStats.crawlers:type_name -> edgeweir.node.v1.CrawlerCounter
-	39,  // 52: edgeweir.node.v1.MinuteStats.crawler_paths:type_name -> edgeweir.node.v1.CrawlerPathCounter
-	100, // 53: edgeweir.node.v1.MinuteStats.tier_fetches:type_name -> edgeweir.node.v1.MinuteStats.TierFetchesEntry
-	101, // 54: edgeweir.node.v1.MinuteStats.tier_served:type_name -> edgeweir.node.v1.MinuteStats.TierServedEntry
-	102, // 55: edgeweir.node.v1.MinuteStats.ext_counters:type_name -> edgeweir.node.v1.MinuteStats.ExtCountersEntry
-	37,  // 56: edgeweir.node.v1.ReportStatsRequest.stats:type_name -> edgeweir.node.v1.MinuteStats
-	37,  // 57: edgeweir.node.v1.ReportStatsV2Request.stats:type_name -> edgeweir.node.v1.MinuteStats
-	107, // 58: edgeweir.node.v1.ReportStatsV2Request.complete_until:type_name -> google.protobuf.Timestamp
-	47,  // 59: edgeweir.node.v1.ReportStatsV2Request.l4_stats:type_name -> edgeweir.node.v1.L4MinuteStats
-	107, // 60: edgeweir.node.v1.L4MinuteStats.minute:type_name -> google.protobuf.Timestamp
-	50,  // 61: edgeweir.node.v1.GetOriginCredentialsResponse.credentials:type_name -> edgeweir.node.v1.OriginCredential
-	54,  // 62: edgeweir.node.v1.PullTasksResponse.tasks:type_name -> edgeweir.node.v1.NodeTask
-	107, // 63: edgeweir.node.v1.NodeTask.created_at:type_name -> google.protobuf.Timestamp
-	56,  // 64: edgeweir.node.v1.NodeTask.purge:type_name -> edgeweir.node.v1.PurgeTask
-	59,  // 65: edgeweir.node.v1.NodeTask.prefetch:type_name -> edgeweir.node.v1.PrefetchTask
-	66,  // 66: edgeweir.node.v1.NodeTask.upgrade:type_name -> edgeweir.node.v1.UpgradeTask
-	58,  // 67: edgeweir.node.v1.NodeTask.sitemap:type_name -> edgeweir.node.v1.SitemapPrefetchTask
-	111, // 68: edgeweir.node.v1.NodeTask.debug_logs:type_name -> edgeweir.node.v1.DebugLogsTask
-	65,  // 69: edgeweir.node.v1.NodeTask.decommission:type_name -> edgeweir.node.v1.DecommissionTask
-	3,   // 70: edgeweir.node.v1.PurgeTarget.type:type_name -> edgeweir.node.v1.PurgeType
-	55,  // 71: edgeweir.node.v1.PurgeTask.targets:type_name -> edgeweir.node.v1.PurgeTarget
-	4,   // 72: edgeweir.node.v1.PrefetchTarget.variant:type_name -> edgeweir.node.v1.DeviceVariant
-	4,   // 73: edgeweir.node.v1.SitemapPrefetchTask.variants:type_name -> edgeweir.node.v1.DeviceVariant
-	57,  // 74: edgeweir.node.v1.PrefetchTask.targets:type_name -> edgeweir.node.v1.PrefetchTarget
-	5,   // 75: edgeweir.node.v1.ReportTaskResultRequest.state:type_name -> edgeweir.node.v1.TaskState
-	107, // 76: edgeweir.node.v1.ReportTaskResultRequest.finished_at:type_name -> google.protobuf.Timestamp
-	103, // 77: edgeweir.node.v1.ReportTaskResultRequest.error_params:type_name -> edgeweir.node.v1.ReportTaskResultRequest.ErrorParamsEntry
-	107, // 78: edgeweir.node.v1.AccessLog.time:type_name -> google.protobuf.Timestamp
-	104, // 79: edgeweir.node.v1.AccessLog.headers:type_name -> edgeweir.node.v1.AccessLog.HeadersEntry
-	105, // 80: edgeweir.node.v1.AccessLog.ext:type_name -> edgeweir.node.v1.AccessLog.ExtEntry
-	62,  // 81: edgeweir.node.v1.ReportLogsRequest.logs:type_name -> edgeweir.node.v1.AccessLog
-	6,   // 82: edgeweir.node.v1.Ban.scope:type_name -> edgeweir.node.v1.BanScope
-	107, // 83: edgeweir.node.v1.Ban.expires_at:type_name -> google.protobuf.Timestamp
-	7,   // 84: edgeweir.node.v1.Ban.source:type_name -> edgeweir.node.v1.BanSource
-	107, // 85: edgeweir.node.v1.Ban.created_at:type_name -> google.protobuf.Timestamp
-	8,   // 86: edgeweir.node.v1.Ban.action:type_name -> edgeweir.node.v1.BanAction
-	67,  // 87: edgeweir.node.v1.GetBansResponse.bans:type_name -> edgeweir.node.v1.Ban
-	67,  // 88: edgeweir.node.v1.GetBansResponse.lifted_own_bans:type_name -> edgeweir.node.v1.Ban
-	107, // 89: edgeweir.node.v1.AutoBan.created_at:type_name -> google.protobuf.Timestamp
-	107, // 90: edgeweir.node.v1.AutoBan.expires_at:type_name -> google.protobuf.Timestamp
-	6,   // 91: edgeweir.node.v1.AutoBan.scope:type_name -> edgeweir.node.v1.BanScope
-	70,  // 92: edgeweir.node.v1.ReportBansRequest.bans:type_name -> edgeweir.node.v1.AutoBan
-	74,  // 93: edgeweir.node.v1.GetChallengeKeysResponse.keys:type_name -> edgeweir.node.v1.ChallengeKey
-	77,  // 94: edgeweir.node.v1.GetSessionTicketKeysResponse.keys:type_name -> edgeweir.node.v1.SessionTicketKey
-	107, // 95: edgeweir.node.v1.SecurityEvent.occurred_at:type_name -> google.protobuf.Timestamp
-	9,   // 96: edgeweir.node.v1.SecurityEvent.kind:type_name -> edgeweir.node.v1.SecurityEventKind
-	43,  // 97: edgeweir.node.v1.SecurityEvent.top_ips:type_name -> edgeweir.node.v1.TopCounter
-	43,  // 98: edgeweir.node.v1.SecurityEvent.top_paths:type_name -> edgeweir.node.v1.TopCounter
-	79,  // 99: edgeweir.node.v1.ReportSecurityEventsRequest.events:type_name -> edgeweir.node.v1.SecurityEvent
-	107, // 100: edgeweir.node.v1.TierLatency.measured_at:type_name -> google.protobuf.Timestamp
-	87,  // 101: edgeweir.node.v1.GetExtensionSecretsResponse.secrets:type_name -> edgeweir.node.v1.ExtensionSecret
-	18,  // 102: edgeweir.node.v1.NodeService.Enroll:input_type -> edgeweir.node.v1.EnrollRequest
-	20,  // 103: edgeweir.node.v1.NodeService.RenewCertificate:input_type -> edgeweir.node.v1.RenewCertificateRequest
-	22,  // 104: edgeweir.node.v1.NodeService.WatchConfig:input_type -> edgeweir.node.v1.WatchConfigRequest
-	24,  // 105: edgeweir.node.v1.NodeService.GetConfig:input_type -> edgeweir.node.v1.GetConfigRequest
-	26,  // 106: edgeweir.node.v1.NodeService.ReportStatus:input_type -> edgeweir.node.v1.ReportStatusRequest
-	44,  // 107: edgeweir.node.v1.NodeService.ReportStats:input_type -> edgeweir.node.v1.ReportStatsRequest
-	46,  // 108: edgeweir.node.v1.NodeService.ReportStatsV2:input_type -> edgeweir.node.v1.ReportStatsV2Request
-	63,  // 109: edgeweir.node.v1.NodeService.ReportLogs:input_type -> edgeweir.node.v1.ReportLogsRequest
-	49,  // 110: edgeweir.node.v1.NodeService.GetOriginCredentials:input_type -> edgeweir.node.v1.GetOriginCredentialsRequest
-	15,  // 111: edgeweir.node.v1.NodeService.GetCertificates:input_type -> edgeweir.node.v1.GetCertificatesRequest
-	52,  // 112: edgeweir.node.v1.NodeService.PullTasks:input_type -> edgeweir.node.v1.PullTasksRequest
-	60,  // 113: edgeweir.node.v1.NodeService.ReportTaskResult:input_type -> edgeweir.node.v1.ReportTaskResultRequest
-	68,  // 114: edgeweir.node.v1.NodeService.GetBans:input_type -> edgeweir.node.v1.GetBansRequest
-	71,  // 115: edgeweir.node.v1.NodeService.ReportBans:input_type -> edgeweir.node.v1.ReportBansRequest
-	73,  // 116: edgeweir.node.v1.NodeService.GetChallengeKeys:input_type -> edgeweir.node.v1.GetChallengeKeysRequest
-	80,  // 117: edgeweir.node.v1.NodeService.ReportSecurityEvents:input_type -> edgeweir.node.v1.ReportSecurityEventsRequest
-	12,  // 118: edgeweir.node.v1.NodeService.SubmitPurge:input_type -> edgeweir.node.v1.SubmitPurgeRequest
-	76,  // 119: edgeweir.node.v1.NodeService.GetSessionTicketKeys:input_type -> edgeweir.node.v1.GetSessionTicketKeysRequest
-	10,  // 120: edgeweir.node.v1.NodeService.CheckChannel:input_type -> edgeweir.node.v1.CheckChannelRequest
-	112, // 121: edgeweir.node.v1.NodeService.ReportNodeLogs:input_type -> edgeweir.node.v1.ReportNodeLogsRequest
-	113, // 122: edgeweir.node.v1.NodeService.UploadDebugLogs:input_type -> edgeweir.node.v1.UploadDebugLogsRequest
-	83,  // 123: edgeweir.node.v1.NodeService.GetExtensionPackage:input_type -> edgeweir.node.v1.GetExtensionPackageRequest
-	85,  // 124: edgeweir.node.v1.NodeService.GetExtensionSecrets:input_type -> edgeweir.node.v1.GetExtensionSecretsRequest
-	88,  // 125: edgeweir.node.v1.NodeService.GetExtensionData:input_type -> edgeweir.node.v1.GetExtensionDataRequest
-	19,  // 126: edgeweir.node.v1.NodeService.Enroll:output_type -> edgeweir.node.v1.EnrollResponse
-	21,  // 127: edgeweir.node.v1.NodeService.RenewCertificate:output_type -> edgeweir.node.v1.RenewCertificateResponse
-	23,  // 128: edgeweir.node.v1.NodeService.WatchConfig:output_type -> edgeweir.node.v1.WatchConfigResponse
-	25,  // 129: edgeweir.node.v1.NodeService.GetConfig:output_type -> edgeweir.node.v1.GetConfigResponse
-	36,  // 130: edgeweir.node.v1.NodeService.ReportStatus:output_type -> edgeweir.node.v1.ReportStatusResponse
-	45,  // 131: edgeweir.node.v1.NodeService.ReportStats:output_type -> edgeweir.node.v1.ReportStatsResponse
-	48,  // 132: edgeweir.node.v1.NodeService.ReportStatsV2:output_type -> edgeweir.node.v1.ReportStatsV2Response
-	64,  // 133: edgeweir.node.v1.NodeService.ReportLogs:output_type -> edgeweir.node.v1.ReportLogsResponse
-	51,  // 134: edgeweir.node.v1.NodeService.GetOriginCredentials:output_type -> edgeweir.node.v1.GetOriginCredentialsResponse
-	17,  // 135: edgeweir.node.v1.NodeService.GetCertificates:output_type -> edgeweir.node.v1.GetCertificatesResponse
-	53,  // 136: edgeweir.node.v1.NodeService.PullTasks:output_type -> edgeweir.node.v1.PullTasksResponse
-	61,  // 137: edgeweir.node.v1.NodeService.ReportTaskResult:output_type -> edgeweir.node.v1.ReportTaskResultResponse
-	69,  // 138: edgeweir.node.v1.NodeService.GetBans:output_type -> edgeweir.node.v1.GetBansResponse
-	72,  // 139: edgeweir.node.v1.NodeService.ReportBans:output_type -> edgeweir.node.v1.ReportBansResponse
-	75,  // 140: edgeweir.node.v1.NodeService.GetChallengeKeys:output_type -> edgeweir.node.v1.GetChallengeKeysResponse
-	81,  // 141: edgeweir.node.v1.NodeService.ReportSecurityEvents:output_type -> edgeweir.node.v1.ReportSecurityEventsResponse
-	13,  // 142: edgeweir.node.v1.NodeService.SubmitPurge:output_type -> edgeweir.node.v1.SubmitPurgeResponse
-	78,  // 143: edgeweir.node.v1.NodeService.GetSessionTicketKeys:output_type -> edgeweir.node.v1.GetSessionTicketKeysResponse
-	11,  // 144: edgeweir.node.v1.NodeService.CheckChannel:output_type -> edgeweir.node.v1.CheckChannelResponse
-	114, // 145: edgeweir.node.v1.NodeService.ReportNodeLogs:output_type -> edgeweir.node.v1.ReportNodeLogsResponse
-	115, // 146: edgeweir.node.v1.NodeService.UploadDebugLogs:output_type -> edgeweir.node.v1.UploadDebugLogsResponse
-	84,  // 147: edgeweir.node.v1.NodeService.GetExtensionPackage:output_type -> edgeweir.node.v1.GetExtensionPackageResponse
-	86,  // 148: edgeweir.node.v1.NodeService.GetExtensionSecrets:output_type -> edgeweir.node.v1.GetExtensionSecretsResponse
-	89,  // 149: edgeweir.node.v1.NodeService.GetExtensionData:output_type -> edgeweir.node.v1.GetExtensionDataResponse
-	126, // [126:150] is the sub-list for method output_type
-	102, // [102:126] is the sub-list for method input_type
-	102, // [102:102] is the sub-list for extension type_name
-	102, // [102:102] is the sub-list for extension extendee
-	0,   // [0:102] is the sub-list for field type_name
+	107, // 32: edgeweir.node.v1.ReportStatusResponse.channel:type_name -> edgeweir.node.v1.ChannelAddress
+	108, // 33: edgeweir.node.v1.ReportStatusResponse.console_time:type_name -> google.protobuf.Timestamp
+	112, // 34: edgeweir.node.v1.ReportStatusResponse.tier_probes:type_name -> edgeweir.node.v1.TierLatencyTarget
+	108, // 35: edgeweir.node.v1.MinuteStats.minute:type_name -> google.protobuf.Timestamp
+	93,  // 36: edgeweir.node.v1.MinuteStats.status_codes:type_name -> edgeweir.node.v1.MinuteStats.StatusCodesEntry
+	43,  // 37: edgeweir.node.v1.MinuteStats.top_urls:type_name -> edgeweir.node.v1.TopCounter
+	43,  // 38: edgeweir.node.v1.MinuteStats.top_ips:type_name -> edgeweir.node.v1.TopCounter
+	43,  // 39: edgeweir.node.v1.MinuteStats.waf_rules:type_name -> edgeweir.node.v1.TopCounter
+	43,  // 40: edgeweir.node.v1.MinuteStats.logged_rules:type_name -> edgeweir.node.v1.TopCounter
+	41,  // 41: edgeweir.node.v1.MinuteStats.countries:type_name -> edgeweir.node.v1.CountryCounter
+	42,  // 42: edgeweir.node.v1.MinuteStats.asns:type_name -> edgeweir.node.v1.AsnCounter
+	43,  // 43: edgeweir.node.v1.MinuteStats.referers:type_name -> edgeweir.node.v1.TopCounter
+	94,  // 44: edgeweir.node.v1.MinuteStats.browsers:type_name -> edgeweir.node.v1.MinuteStats.BrowsersEntry
+	95,  // 45: edgeweir.node.v1.MinuteStats.operating_systems:type_name -> edgeweir.node.v1.MinuteStats.OperatingSystemsEntry
+	96,  // 46: edgeweir.node.v1.MinuteStats.devices:type_name -> edgeweir.node.v1.MinuteStats.DevicesEntry
+	97,  // 47: edgeweir.node.v1.MinuteStats.http_versions:type_name -> edgeweir.node.v1.MinuteStats.HttpVersionsEntry
+	98,  // 48: edgeweir.node.v1.MinuteStats.tls_versions:type_name -> edgeweir.node.v1.MinuteStats.TlsVersionsEntry
+	99,  // 49: edgeweir.node.v1.MinuteStats.block_reasons:type_name -> edgeweir.node.v1.MinuteStats.BlockReasonsEntry
+	40,  // 50: edgeweir.node.v1.MinuteStats.origins:type_name -> edgeweir.node.v1.OriginCounter
+	100, // 51: edgeweir.node.v1.MinuteStats.challenge_outcomes:type_name -> edgeweir.node.v1.MinuteStats.ChallengeOutcomesEntry
+	38,  // 52: edgeweir.node.v1.MinuteStats.crawlers:type_name -> edgeweir.node.v1.CrawlerCounter
+	39,  // 53: edgeweir.node.v1.MinuteStats.crawler_paths:type_name -> edgeweir.node.v1.CrawlerPathCounter
+	101, // 54: edgeweir.node.v1.MinuteStats.tier_fetches:type_name -> edgeweir.node.v1.MinuteStats.TierFetchesEntry
+	102, // 55: edgeweir.node.v1.MinuteStats.tier_served:type_name -> edgeweir.node.v1.MinuteStats.TierServedEntry
+	103, // 56: edgeweir.node.v1.MinuteStats.ext_counters:type_name -> edgeweir.node.v1.MinuteStats.ExtCountersEntry
+	37,  // 57: edgeweir.node.v1.ReportStatsRequest.stats:type_name -> edgeweir.node.v1.MinuteStats
+	37,  // 58: edgeweir.node.v1.ReportStatsV2Request.stats:type_name -> edgeweir.node.v1.MinuteStats
+	108, // 59: edgeweir.node.v1.ReportStatsV2Request.complete_until:type_name -> google.protobuf.Timestamp
+	47,  // 60: edgeweir.node.v1.ReportStatsV2Request.l4_stats:type_name -> edgeweir.node.v1.L4MinuteStats
+	108, // 61: edgeweir.node.v1.L4MinuteStats.minute:type_name -> google.protobuf.Timestamp
+	50,  // 62: edgeweir.node.v1.GetOriginCredentialsResponse.credentials:type_name -> edgeweir.node.v1.OriginCredential
+	54,  // 63: edgeweir.node.v1.PullTasksResponse.tasks:type_name -> edgeweir.node.v1.NodeTask
+	108, // 64: edgeweir.node.v1.NodeTask.created_at:type_name -> google.protobuf.Timestamp
+	56,  // 65: edgeweir.node.v1.NodeTask.purge:type_name -> edgeweir.node.v1.PurgeTask
+	59,  // 66: edgeweir.node.v1.NodeTask.prefetch:type_name -> edgeweir.node.v1.PrefetchTask
+	66,  // 67: edgeweir.node.v1.NodeTask.upgrade:type_name -> edgeweir.node.v1.UpgradeTask
+	58,  // 68: edgeweir.node.v1.NodeTask.sitemap:type_name -> edgeweir.node.v1.SitemapPrefetchTask
+	113, // 69: edgeweir.node.v1.NodeTask.debug_logs:type_name -> edgeweir.node.v1.DebugLogsTask
+	65,  // 70: edgeweir.node.v1.NodeTask.decommission:type_name -> edgeweir.node.v1.DecommissionTask
+	3,   // 71: edgeweir.node.v1.PurgeTarget.type:type_name -> edgeweir.node.v1.PurgeType
+	55,  // 72: edgeweir.node.v1.PurgeTask.targets:type_name -> edgeweir.node.v1.PurgeTarget
+	4,   // 73: edgeweir.node.v1.PrefetchTarget.variant:type_name -> edgeweir.node.v1.DeviceVariant
+	4,   // 74: edgeweir.node.v1.SitemapPrefetchTask.variants:type_name -> edgeweir.node.v1.DeviceVariant
+	57,  // 75: edgeweir.node.v1.PrefetchTask.targets:type_name -> edgeweir.node.v1.PrefetchTarget
+	5,   // 76: edgeweir.node.v1.ReportTaskResultRequest.state:type_name -> edgeweir.node.v1.TaskState
+	108, // 77: edgeweir.node.v1.ReportTaskResultRequest.finished_at:type_name -> google.protobuf.Timestamp
+	104, // 78: edgeweir.node.v1.ReportTaskResultRequest.error_params:type_name -> edgeweir.node.v1.ReportTaskResultRequest.ErrorParamsEntry
+	108, // 79: edgeweir.node.v1.AccessLog.time:type_name -> google.protobuf.Timestamp
+	105, // 80: edgeweir.node.v1.AccessLog.headers:type_name -> edgeweir.node.v1.AccessLog.HeadersEntry
+	106, // 81: edgeweir.node.v1.AccessLog.ext:type_name -> edgeweir.node.v1.AccessLog.ExtEntry
+	62,  // 82: edgeweir.node.v1.ReportLogsRequest.logs:type_name -> edgeweir.node.v1.AccessLog
+	6,   // 83: edgeweir.node.v1.Ban.scope:type_name -> edgeweir.node.v1.BanScope
+	108, // 84: edgeweir.node.v1.Ban.expires_at:type_name -> google.protobuf.Timestamp
+	7,   // 85: edgeweir.node.v1.Ban.source:type_name -> edgeweir.node.v1.BanSource
+	108, // 86: edgeweir.node.v1.Ban.created_at:type_name -> google.protobuf.Timestamp
+	8,   // 87: edgeweir.node.v1.Ban.action:type_name -> edgeweir.node.v1.BanAction
+	67,  // 88: edgeweir.node.v1.GetBansResponse.bans:type_name -> edgeweir.node.v1.Ban
+	67,  // 89: edgeweir.node.v1.GetBansResponse.lifted_own_bans:type_name -> edgeweir.node.v1.Ban
+	108, // 90: edgeweir.node.v1.AutoBan.created_at:type_name -> google.protobuf.Timestamp
+	108, // 91: edgeweir.node.v1.AutoBan.expires_at:type_name -> google.protobuf.Timestamp
+	6,   // 92: edgeweir.node.v1.AutoBan.scope:type_name -> edgeweir.node.v1.BanScope
+	70,  // 93: edgeweir.node.v1.ReportBansRequest.bans:type_name -> edgeweir.node.v1.AutoBan
+	74,  // 94: edgeweir.node.v1.GetChallengeKeysResponse.keys:type_name -> edgeweir.node.v1.ChallengeKey
+	77,  // 95: edgeweir.node.v1.GetSessionTicketKeysResponse.keys:type_name -> edgeweir.node.v1.SessionTicketKey
+	108, // 96: edgeweir.node.v1.SecurityEvent.occurred_at:type_name -> google.protobuf.Timestamp
+	9,   // 97: edgeweir.node.v1.SecurityEvent.kind:type_name -> edgeweir.node.v1.SecurityEventKind
+	43,  // 98: edgeweir.node.v1.SecurityEvent.top_ips:type_name -> edgeweir.node.v1.TopCounter
+	43,  // 99: edgeweir.node.v1.SecurityEvent.top_paths:type_name -> edgeweir.node.v1.TopCounter
+	79,  // 100: edgeweir.node.v1.ReportSecurityEventsRequest.events:type_name -> edgeweir.node.v1.SecurityEvent
+	108, // 101: edgeweir.node.v1.TierLatency.measured_at:type_name -> google.protobuf.Timestamp
+	83,  // 102: edgeweir.node.v1.TierLatency.samples:type_name -> edgeweir.node.v1.TierProbeSample
+	108, // 103: edgeweir.node.v1.TierProbeSample.measured_at:type_name -> google.protobuf.Timestamp
+	88,  // 104: edgeweir.node.v1.GetExtensionSecretsResponse.secrets:type_name -> edgeweir.node.v1.ExtensionSecret
+	18,  // 105: edgeweir.node.v1.NodeService.Enroll:input_type -> edgeweir.node.v1.EnrollRequest
+	20,  // 106: edgeweir.node.v1.NodeService.RenewCertificate:input_type -> edgeweir.node.v1.RenewCertificateRequest
+	22,  // 107: edgeweir.node.v1.NodeService.WatchConfig:input_type -> edgeweir.node.v1.WatchConfigRequest
+	24,  // 108: edgeweir.node.v1.NodeService.GetConfig:input_type -> edgeweir.node.v1.GetConfigRequest
+	26,  // 109: edgeweir.node.v1.NodeService.ReportStatus:input_type -> edgeweir.node.v1.ReportStatusRequest
+	44,  // 110: edgeweir.node.v1.NodeService.ReportStats:input_type -> edgeweir.node.v1.ReportStatsRequest
+	46,  // 111: edgeweir.node.v1.NodeService.ReportStatsV2:input_type -> edgeweir.node.v1.ReportStatsV2Request
+	63,  // 112: edgeweir.node.v1.NodeService.ReportLogs:input_type -> edgeweir.node.v1.ReportLogsRequest
+	49,  // 113: edgeweir.node.v1.NodeService.GetOriginCredentials:input_type -> edgeweir.node.v1.GetOriginCredentialsRequest
+	15,  // 114: edgeweir.node.v1.NodeService.GetCertificates:input_type -> edgeweir.node.v1.GetCertificatesRequest
+	52,  // 115: edgeweir.node.v1.NodeService.PullTasks:input_type -> edgeweir.node.v1.PullTasksRequest
+	60,  // 116: edgeweir.node.v1.NodeService.ReportTaskResult:input_type -> edgeweir.node.v1.ReportTaskResultRequest
+	68,  // 117: edgeweir.node.v1.NodeService.GetBans:input_type -> edgeweir.node.v1.GetBansRequest
+	71,  // 118: edgeweir.node.v1.NodeService.ReportBans:input_type -> edgeweir.node.v1.ReportBansRequest
+	73,  // 119: edgeweir.node.v1.NodeService.GetChallengeKeys:input_type -> edgeweir.node.v1.GetChallengeKeysRequest
+	80,  // 120: edgeweir.node.v1.NodeService.ReportSecurityEvents:input_type -> edgeweir.node.v1.ReportSecurityEventsRequest
+	12,  // 121: edgeweir.node.v1.NodeService.SubmitPurge:input_type -> edgeweir.node.v1.SubmitPurgeRequest
+	76,  // 122: edgeweir.node.v1.NodeService.GetSessionTicketKeys:input_type -> edgeweir.node.v1.GetSessionTicketKeysRequest
+	10,  // 123: edgeweir.node.v1.NodeService.CheckChannel:input_type -> edgeweir.node.v1.CheckChannelRequest
+	114, // 124: edgeweir.node.v1.NodeService.ReportNodeLogs:input_type -> edgeweir.node.v1.ReportNodeLogsRequest
+	115, // 125: edgeweir.node.v1.NodeService.UploadDebugLogs:input_type -> edgeweir.node.v1.UploadDebugLogsRequest
+	84,  // 126: edgeweir.node.v1.NodeService.GetExtensionPackage:input_type -> edgeweir.node.v1.GetExtensionPackageRequest
+	86,  // 127: edgeweir.node.v1.NodeService.GetExtensionSecrets:input_type -> edgeweir.node.v1.GetExtensionSecretsRequest
+	89,  // 128: edgeweir.node.v1.NodeService.GetExtensionData:input_type -> edgeweir.node.v1.GetExtensionDataRequest
+	19,  // 129: edgeweir.node.v1.NodeService.Enroll:output_type -> edgeweir.node.v1.EnrollResponse
+	21,  // 130: edgeweir.node.v1.NodeService.RenewCertificate:output_type -> edgeweir.node.v1.RenewCertificateResponse
+	23,  // 131: edgeweir.node.v1.NodeService.WatchConfig:output_type -> edgeweir.node.v1.WatchConfigResponse
+	25,  // 132: edgeweir.node.v1.NodeService.GetConfig:output_type -> edgeweir.node.v1.GetConfigResponse
+	36,  // 133: edgeweir.node.v1.NodeService.ReportStatus:output_type -> edgeweir.node.v1.ReportStatusResponse
+	45,  // 134: edgeweir.node.v1.NodeService.ReportStats:output_type -> edgeweir.node.v1.ReportStatsResponse
+	48,  // 135: edgeweir.node.v1.NodeService.ReportStatsV2:output_type -> edgeweir.node.v1.ReportStatsV2Response
+	64,  // 136: edgeweir.node.v1.NodeService.ReportLogs:output_type -> edgeweir.node.v1.ReportLogsResponse
+	51,  // 137: edgeweir.node.v1.NodeService.GetOriginCredentials:output_type -> edgeweir.node.v1.GetOriginCredentialsResponse
+	17,  // 138: edgeweir.node.v1.NodeService.GetCertificates:output_type -> edgeweir.node.v1.GetCertificatesResponse
+	53,  // 139: edgeweir.node.v1.NodeService.PullTasks:output_type -> edgeweir.node.v1.PullTasksResponse
+	61,  // 140: edgeweir.node.v1.NodeService.ReportTaskResult:output_type -> edgeweir.node.v1.ReportTaskResultResponse
+	69,  // 141: edgeweir.node.v1.NodeService.GetBans:output_type -> edgeweir.node.v1.GetBansResponse
+	72,  // 142: edgeweir.node.v1.NodeService.ReportBans:output_type -> edgeweir.node.v1.ReportBansResponse
+	75,  // 143: edgeweir.node.v1.NodeService.GetChallengeKeys:output_type -> edgeweir.node.v1.GetChallengeKeysResponse
+	81,  // 144: edgeweir.node.v1.NodeService.ReportSecurityEvents:output_type -> edgeweir.node.v1.ReportSecurityEventsResponse
+	13,  // 145: edgeweir.node.v1.NodeService.SubmitPurge:output_type -> edgeweir.node.v1.SubmitPurgeResponse
+	78,  // 146: edgeweir.node.v1.NodeService.GetSessionTicketKeys:output_type -> edgeweir.node.v1.GetSessionTicketKeysResponse
+	11,  // 147: edgeweir.node.v1.NodeService.CheckChannel:output_type -> edgeweir.node.v1.CheckChannelResponse
+	116, // 148: edgeweir.node.v1.NodeService.ReportNodeLogs:output_type -> edgeweir.node.v1.ReportNodeLogsResponse
+	117, // 149: edgeweir.node.v1.NodeService.UploadDebugLogs:output_type -> edgeweir.node.v1.UploadDebugLogsResponse
+	85,  // 150: edgeweir.node.v1.NodeService.GetExtensionPackage:output_type -> edgeweir.node.v1.GetExtensionPackageResponse
+	87,  // 151: edgeweir.node.v1.NodeService.GetExtensionSecrets:output_type -> edgeweir.node.v1.GetExtensionSecretsResponse
+	90,  // 152: edgeweir.node.v1.NodeService.GetExtensionData:output_type -> edgeweir.node.v1.GetExtensionDataResponse
+	129, // [129:153] is the sub-list for method output_type
+	105, // [105:129] is the sub-list for method input_type
+	105, // [105:105] is the sub-list for extension type_name
+	105, // [105:105] is the sub-list for extension extendee
+	0,   // [0:105] is the sub-list for field type_name
 }
 
 func init() { file_edgeweir_node_v1_node_proto_init() }
@@ -8092,7 +8252,7 @@ func file_edgeweir_node_v1_node_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_edgeweir_node_v1_node_proto_rawDesc), len(file_edgeweir_node_v1_node_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   96,
+			NumMessages:   97,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

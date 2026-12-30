@@ -28,6 +28,12 @@ Edge node for [Edgeweir](https://github.com/marvinli001/edgeweir): the `edgeweir
 | Configuration reliability | Validated apply, rollback on activation failure, persisted last-known-good (LKG) configuration; serves LKG while the console is unreachable |
 | Signed upgrades | `supervise` parent process, locally pinned release source and trust anchor, node-group trials, automatic rollback |
 
+## Tier path measurements
+
+`tier-path-v1` accepts 90-second leases over the node channel. Each 30-second round probes up to three peers and 64 targets total with at most eight concurrent TCP connections. Peer probes use the tier mTLS port. Origin probes require an applied latency target and enforce the origin address policy. Participating nodes with server certificates keep the tier listener available. Only lower tiers authorized by a plan can fetch content.
+
+Heartbeats carry five minutes of RTT samples, jitter and probe failure ratios. Timeouts contribute no RTT. The access log's `tier` field identifies the responding peer and cache status, `origin` after fallback, or an empty value on a local hit. A disconnected agent stops probing after lease expiry and continues serving its last applied plan.
+
 ## Architecture
 
 | Component | Role |

@@ -112,6 +112,14 @@ test("log values and counter keys", function()
   eq(tier.log_value("origin"), "origin")
   eq(tier.log_value("u 1 HIT"), nil)
   eq(tier.log_value(nil), nil)
+  local logs = require("edgeweir.accesslogs")
+  local v = { upstream_cache_status = "MISS", upstream_http_x_edgeweir_tier = "u2 HIT" }
+  eq(logs.tier(v), "u2 HIT")
+  v.upstream_cache_status = "HIT"
+  eq(logs.tier(v), "")
+  v.upstream_cache_status = "EXPIRED"
+  v.upstream_http_x_edgeweir_tier = "origin"
+  eq(logs.tier(v), "origin")
 end)
 
 test("a node is marked down after repeated failures and recovers", function()

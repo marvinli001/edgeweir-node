@@ -222,7 +222,7 @@ func (a *Agent) statusRequest() *nodev1.ReportStatusRequest {
 	}
 	req.Location = a.nodeLocation()
 	req.Info.SupportedFeatures = append(req.Info.SupportedFeatures, a.tierFeatures()...)
-	req.TierLatencies = a.tierLatency.report(a.tierTargets(), time.Now())
+	req.TierLatencies = append(a.tierLatency.report(a.tierTargets(), time.Now()), a.tierPaths.report(time.Now())...)
 	return req
 }
 
@@ -271,6 +271,7 @@ func (a *Agent) reportOnce(ctx context.Context, interval time.Duration) time.Dur
 		}
 		return interval
 	}
+	a.setPathProbes(resp.Msg.GetTierProbes(), received)
 	a.markConnected()
 	if follow != nil {
 		follow.NoteOK()
