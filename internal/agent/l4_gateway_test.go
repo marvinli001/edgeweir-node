@@ -173,6 +173,19 @@ func TestL4Gateway(t *testing.T) {
 		t.Fatal(e)
 	}
 	echo(direct, "direct")
+	// A silent TCP listener takes the handshake budget, but leaves time
+	// for direct dialing. A mandatory path must still fail closed.
+	stalled, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	setup(&l1, "first", true, true)
+	recovered := dial()
+	if err := sendHop(recovered, req); err != nil {
+		t.Fatal(err)
+	}
+	echo(recovered, "recovered")
 	var l2Bytes, fallback uint64
 	for _, s := range l2.drain(true) {
 		l2Bytes += s.RelayBytes
@@ -183,7 +196,7 @@ func TestL4Gateway(t *testing.T) {
 	for _, s := range l1.drain(true) {
 		fallback += s.DirectFallbacks
 	}
-	if l2Bytes != 2*(3+3+5+1150+4) || fallback != 1 {
+	if l2Bytes != 2*(3+3+5+1150+4) || fallback != 2 {
 		t.Fatalf("relay bytes %d, fallbacks %d", l2Bytes, fallback)
 	}
 	t.Logf("two node mTLS/QUIC relay bytes=%d, direct fallback=%d", l2Bytes, fallback)

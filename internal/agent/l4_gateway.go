@@ -336,6 +336,16 @@ func (g *l4Gateway) accept(l net.Listener, local bool) {
 		go g.serveHop(c, local)
 	}
 }
+// Split the remaining connect time across untried paths. A peer that
+// accepts a socket but stalls the handshake must not consume the fallback.
+func hopAttempt(ctx context.Context, remaining int, direct bool) (context.Context, context.CancelFunc) {
+	if direct {
+		remaining++
+	}
+	end, _ := ctx.Deadline()
+	return context.WithTimeout(ctx, time.Until(end)/time.Duration(remaining))
+}
+
 func (g *l4Gateway) serveHop(c net.Conn, local bool) {
 	defer c.Close()
 	p := g.live.Load()
@@ -365,23 +375,27 @@ func (g *l4Gateway) serveHop(c net.Conn, local bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.ConnectTimeoutMS)*time.Millisecond)
 	defer cancel()
+	end, _ := ctx.Deadline()
+	c.SetDeadline(end)
 	if r.Protocol == "udp" {
 		g.bridgeUDP(ctx, c, p, a, o, r)
 		return
 	}
 	var up net.Conn
 	if local {
-		for _, v := range a.Hop.Peers {
+		for i, v := range a.Hop.Peers {
 			if v.Id == p.id {
 				continue
 			}
 			cfg := p.tls.Clone()
 			cfg.ServerName = v.Id
-			conn, e := (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", net.JoinHostPort(v.Address, strconv.Itoa(int(a.Hop.Port))))
+			attempt, stop := hopAttempt(ctx, len(a.Hop.Peers)-i, a.Hop.DirectAllowed)
+			deadline, _ := attempt.Deadline()
+			conn, e := (&tls.Dialer{Config: cfg}).DialContext(attempt, "tcp", net.JoinHostPort(v.Address, strconv.Itoa(int(a.Hop.Port))))
+			stop()
 			if e != nil {
 				continue
 			}
-			deadline, _ := ctx.Deadline()
 			conn.SetDeadline(deadline)
 			if nodePeer(conn.(*tls.Conn).ConnectionState()) == v.Id && sendHop(conn, r) == nil {
 				up = conn
@@ -394,13 +408,15 @@ func (g *l4Gateway) serveHop(c net.Conn, local bool) {
 			if !a.Hop.DirectAllowed {
 				return
 			}
-			g.count(a.ID, func(s *dataplane.L4MinuteStats) { s.DirectFallbacks++ })
 		}
 	}
 	if up == nil {
 		up, err = p.origin(ctx, r, o)
 		if err != nil {
 			return
+		}
+		if local {
+			g.count(a.ID, func(s *dataplane.L4MinuteStats) { s.DirectFallbacks++ })
 		}
 	}
 	defer up.Close()

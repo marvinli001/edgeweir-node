@@ -139,19 +139,22 @@ func (g *l4Gateway) bridgeUDP(ctx context.Context, control net.Conn, p *hopPlan,
 	defer local.Close()
 	var q *quic.Conn
 	if a.Hop != nil {
-		for _, v := range a.Hop.Peers {
+		for i, v := range a.Hop.Peers {
 			if v.Id == p.id {
 				continue
 			}
 			cfg := p.tls.Clone()
 			cfg.ServerName = v.Id
-			conn, e := quic.DialAddr(ctx, net.JoinHostPort(v.Address, strconv.Itoa(int(a.Hop.Port))), cfg, quicOptions())
+			attempt, stop := hopAttempt(ctx, len(a.Hop.Peers)-i, a.Hop.DirectAllowed)
+			conn, e := quic.DialAddr(attempt, net.JoinHostPort(v.Address, strconv.Itoa(int(a.Hop.Port))), cfg, quicOptions())
 			if e != nil {
+				stop()
 				continue
 			}
-			s, e := conn.OpenStreamSync(ctx)
+			s, e := conn.OpenStreamSync(attempt)
+			deadline, _ := attempt.Deadline()
+			stop()
 			if e == nil && nodePeer(conn.ConnectionState().TLS) == v.Id {
-				deadline, _ := ctx.Deadline()
 				s.SetDeadline(deadline)
 				if sendHop(s, r) == nil {
 					q = conn
@@ -165,7 +168,6 @@ func (g *l4Gateway) bridgeUDP(ctx context.Context, control net.Conn, p *hopPlan,
 			if !a.Hop.DirectAllowed {
 				return
 			}
-			g.count(a.ID, func(s *dataplane.L4MinuteStats) { s.DirectFallbacks++ })
 		} else {
 			defer q.CloseWithError(0, "")
 		}
@@ -177,6 +179,9 @@ func (g *l4Gateway) bridgeUDP(ctx context.Context, control net.Conn, p *hopPlan,
 			return
 		}
 		defer up.Close()
+		if a.Hop != nil {
+			g.count(a.ID, func(s *dataplane.L4MinuteStats) { s.DirectFallbacks++ })
+		}
 	}
 	if _, err = fmt.Fprintf(control, "%d\n", local.LocalAddr().(*net.UDPAddr).Port); err != nil {
 		return
