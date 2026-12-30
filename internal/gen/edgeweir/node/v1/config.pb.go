@@ -8921,14 +8921,18 @@ func (x *TierHop) GetUpperNodeIds() []string {
 	return nil
 }
 
-// TierLatencyTarget is an origin address and port the nodes measure.
+// TierLatencyTarget names a TCP endpoint. Directed targets are leased via ReportStatus only.
 type TierLatencyTarget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// [A-Za-z0-9_-]{1,64}.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Host name or IP literal (the origin's address).
-	Host          string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
-	Port          uint32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
+	Port uint32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	// Empty for an origin. Otherwise the upper node at the tier mTLS port.
+	UpperNodeId string `protobuf:"bytes,4,opt,name=upper_node_id,json=upperNodeId,proto3" json:"upper_node_id,omitempty"`
+	// Opaque measurement scope, echoed by tier-path-v1 agents.
+	PlanVersion   string `protobuf:"bytes,5,opt,name=plan_version,json=planVersion,proto3" json:"plan_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8982,6 +8986,20 @@ func (x *TierLatencyTarget) GetPort() uint32 {
 		return x.Port
 	}
 	return 0
+}
+
+func (x *TierLatencyTarget) GetUpperNodeId() string {
+	if x != nil {
+		return x.UpperNodeId
+	}
+	return ""
+}
+
+func (x *TierLatencyTarget) GetPlanVersion() string {
+	if x != nil {
+		return x.PlanVersion
+	}
+	return ""
 }
 
 // Extension is one installed node extension (format
@@ -10290,11 +10308,13 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x04hops\x18\x02 \x03(\v2\x19.edgeweir.node.v1.TierHopR\x04hops\"H\n" +
 	"\aTierHop\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12$\n" +
-	"\x0eupper_node_ids\x18\x02 \x03(\tR\fupperNodeIds\"K\n" +
+	"\x0eupper_node_ids\x18\x02 \x03(\tR\fupperNodeIds\"\x92\x01\n" +
 	"\x11TierLatencyTarget\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
-	"\x04port\x18\x03 \x01(\rR\x04port\"\xfd\x03\n" +
+	"\x04port\x18\x03 \x01(\rR\x04port\x12\"\n" +
+	"\rupper_node_id\x18\x04 \x01(\tR\vupperNodeId\x12!\n" +
+	"\fplan_version\x18\x05 \x01(\tR\vplanVersion\"\xfd\x03\n" +
 	"\tExtension\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x1c\n" +
