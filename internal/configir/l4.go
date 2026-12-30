@@ -13,6 +13,13 @@ import (
 // NodeConfig.l4_apps and ReportStatsV2Request.l4_stats): the console
 // requires it when a configuration carries applications.
 const FeatureL4 = "l4-v1"
+const (
+	FeatureL4Access       = "l4-access-v1"
+	FeatureL4BandwidthTCP = "l4-bandwidth-tcp-v1"
+	FeatureL4BandwidthUDP = "l4-bandwidth-udp-v1"
+	FeatureL4RelayTCP     = "l4-relay-tcp-v1"
+	FeatureL4RelayUDP     = "l4-relay-udp-v1"
+)
 
 // Transports of layer-4 applications as the data plane names them.
 const (
@@ -42,6 +49,10 @@ const (
 // reaches the data plane through the control socket (hot update). JSON
 // tags define the application in the data plane's layer-4 table.
 type L4App struct {
+	Access    *nodev1.L4Access    `json:"access,omitempty"`
+	Bandwidth *nodev1.L4Bandwidth `json:"bandwidth,omitempty"`
+	Hop       *nodev1.L4Relay     `json:"hop,omitempty"`
+
 	ID       string `json:"id"`
 	Protocol string `json:"protocol"`
 	Port     uint32 `json:"port"`
@@ -115,7 +126,7 @@ type L4Origin struct {
 // both accepts and sends the PROXY protocol needs the relay to pass on
 // the client's address from the header it received.
 func (a L4App) Relay() bool {
-	return a.Protocol == L4TCP && a.AcceptProxyProtocol && a.ProxyProtocolVersion > 0
+	return a.Protocol == L4TCP && (a.AcceptProxyProtocol && a.ProxyProtocolVersion > 0 || a.Bandwidth != nil || a.Hop != nil)
 }
 
 // buildL4Apps validates NodeConfig.l4_apps. Any invalid application
@@ -173,11 +184,26 @@ func buildL4Apps(c *nodev1.NodeConfig, policy AddressPolicy) ([]L4App, []string,
 		}
 		out = append(out, app)
 	}
+	for _, app := range out {
+		if h := app.Hop; h != nil {
+			if c.GetTieredCache().GetPort() == h.Port {
+				return nil, nil, fmt.Errorf("%w: relay overlaps tier port", ErrRejected)
+			}
+			for _, o := range out {
+				if (o.Port <= h.Port && o.LastPort() >= h.Port) || (o.Hop != nil && o.Hop.Port != h.Port) {
+					return nil, nil, fmt.Errorf("%w: conflicting relay ports", ErrRejected)
+				}
+			}
+		}
+	}
 	return out, warnings, nil
 }
 
 func buildL4App(a *nodev1.L4App, listeners map[uint32]bool, lists, certificates map[string]bool) (L4App, error) {
 	app := L4App{
+		Access:                  a.GetAccess(),
+		Bandwidth:               a.GetBandwidth(),
+		Hop:                     a.GetRelay(),
 		ID:                      a.GetId(),
 		Port:                    a.GetPort(),
 		AcceptProxyProtocol:     a.GetAcceptProxyProtocol(),
@@ -227,6 +253,9 @@ func buildL4App(a *nodev1.L4App, listeners map[uint32]bool, lists, certificates 
 		return app, fmt.Errorf("connect timeout %d ms out of range (%d-%d)", app.ConnectTimeoutMS, MinL4ConnectTimeout, MaxL4ConnectTimeout)
 	case app.IdleTimeout < 1 || app.IdleTimeout > MaxL4IdleTimeout:
 		return app, fmt.Errorf("idle timeout %d s out of range (1-%d)", app.IdleTimeout, MaxL4IdleTimeout)
+	}
+	if err := validateL4Control(app, listeners); err != nil {
+		return app, err
 	}
 	var err error
 	if app.AllowLists, err = l4Lists("allow", a.GetAllowListIds(), lists); err != nil {
@@ -322,4 +351,54 @@ func (p *Plan) L4Lists() []*nodev1.IpList {
 		}
 	}
 	return out
+}
+
+func validateL4Control(app L4App, listeners map[uint32]bool) error {
+	a, b, h := app.Access, app.Bandwidth, app.Hop
+	if a == nil && b == nil && h == nil {
+		return nil
+	}
+	if app.AcceptProxyProtocol != (len(a.GetTrustedProxyCidrs()) > 0) {
+		return errors.New("PROXY input needs trusted CIDRs")
+	}
+	if a != nil {
+		if a.MaxConnections > 10000000 || a.NewConnectionsPerSecond > 1000000 || len(a.TrustedProxyCidrs) > 64 || len(a.Countries) > 249 {
+			return errors.New("source limits out of bounds")
+		}
+		for _, v := range a.TrustedProxyCidrs {
+			if _, err := netip.ParsePrefix(v); err != nil {
+				return errors.New("invalid trusted proxy CIDR")
+			}
+		}
+		if (a.GeoMode != "" && a.GeoMode != "allow" && a.GeoMode != "deny") || (a.GeoMode != "") != (len(a.Countries) > 0) {
+			return errors.New("invalid geographic policy")
+		}
+		for _, v := range a.Countries {
+			if len(v) != 2 || v[0] < 'A' || v[0] > 'Z' || v[1] < 'A' || v[1] > 'Z' {
+				return errors.New("invalid country")
+			}
+		}
+	}
+	if b != nil && (b.UploadBytesPerSecond == 0 && b.UploadBurst > 0 || b.DownloadBytesPerSecond == 0 && b.DownloadBurst > 0) {
+		return errors.New("burst without rate")
+	}
+	if h != nil {
+		if h.Port < MinL4Port || h.Port == 8443 || h.Port > 65535 || listeners[h.Port] || len(h.Peers) > 32 {
+			return errors.New("invalid relay listener")
+		}
+		members := map[string]bool{}
+		for _, id := range h.ClientIds {
+			if !idRE.MatchString(id) || members[id] {
+				return errors.New("invalid relay client")
+			}
+			members[id] = true
+		}
+		for _, p := range h.Peers {
+			ip, err := netip.ParseAddr(p.GetAddress())
+			if !members[p.GetId()] || err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() {
+				return errors.New("invalid relay peer")
+			}
+		}
+	}
+	return nil
 }

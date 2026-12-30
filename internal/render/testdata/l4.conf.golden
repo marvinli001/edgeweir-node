@@ -70,7 +70,7 @@ http {
             ipv6 = true,
             -- Identifies this file; GET /v1/status reports it, so the agent
             -- can tell that a reload really loaded it.
-            conf_id = "c129706ac4f7010d",
+            conf_id = "0c30e0bc655cb6f9",
             -- Empty when the agent serves no GeoIP database (edgeweir.geoip).
             geoip_socket = "",
             -- The agent's socket for PURGE requests (edgeweir.purgemethod).
@@ -1684,9 +1684,11 @@ stream {
     lua_socket_log_errors off;
     init_by_lua_block {
         require("edgeweir.l4").init({
+            geoip_socket = "",
+            gateway = "unix:/run/edgeweir-node/l4.sock.hop",
             resolvers = {"127.0.0.11"},
             ipv6 = true,
-            conf_id = "c129706ac4f7010d",
+            conf_id = "0c30e0bc655cb6f9",
         })
     }
     init_worker_by_lua_block { require("edgeweir.l4").init_worker() }
@@ -1709,7 +1711,7 @@ stream {
     server {
         listen 9000 reuseport;
         listen [::]:9000 reuseport;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1718,7 +1720,7 @@ stream {
     server {
         listen 9001 reuseport;
         listen [::]:9001 reuseport;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         proxy_protocol on;
         log_by_lua_block { require("edgeweir.l4").log() }
@@ -1728,7 +1730,7 @@ stream {
     server {
         listen 9002 reuseport;
         listen [::]:9002 reuseport;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         proxy_protocol v2;
         log_by_lua_block { require("edgeweir.l4").log() }
@@ -1738,7 +1740,7 @@ stream {
     server {
         listen 9003 reuseport proxy_protocol;
         listen [::]:9003 reuseport proxy_protocol;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1747,7 +1749,7 @@ stream {
     server {
         listen 9004 reuseport proxy_protocol;
         listen [::]:9004 reuseport proxy_protocol;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(true) }
         # nginx would send the load balancer's address: the relay passes on
         # the client's from the header it received.
         content_by_lua_block { require("edgeweir.l4").relay() }
@@ -1758,7 +1760,7 @@ stream {
     server {
         listen 9005 reuseport proxy_protocol;
         listen [::]:9005 reuseport proxy_protocol;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(true) }
         # nginx would send the load balancer's address: the relay passes on
         # the client's from the header it received.
         content_by_lua_block { require("edgeweir.l4").relay() }
@@ -1770,7 +1772,7 @@ stream {
     server {
         listen 9000 udp reuseport;
         listen [::]:9000 udp reuseport;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1779,7 +1781,7 @@ stream {
     server {
         listen 9100-9109;
         listen [::]:9100-9109;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1789,7 +1791,7 @@ stream {
     server {
         listen 9100-9104 udp reuseport;
         listen [::]:9100-9104 udp reuseport;
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1808,7 +1810,7 @@ stream {
         ssl_session_tickets off;
         ssl_client_hello_by_lua_block { require("edgeweir.l4").client_hello() }
         ssl_certificate_by_lua_block { require("edgeweir.l4").certificate() }
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }
@@ -1827,7 +1829,7 @@ stream {
         ssl_session_tickets off;
         ssl_client_hello_by_lua_block { require("edgeweir.l4").client_hello() }
         ssl_certificate_by_lua_block { require("edgeweir.l4").certificate() }
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread(false) }
         proxy_pass edgeweir_l4;
         log_by_lua_block { require("edgeweir.l4").log() }
     }

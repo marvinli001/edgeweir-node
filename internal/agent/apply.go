@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -261,10 +262,19 @@ func (a *Agent) applyPlanLocked(ctx context.Context, plan *configir.Plan, restor
 	// has only while there are some (the reload above created it).
 	l4 := dataplane.L4FromPlan(plan)
 	if l4 != nil {
+		l4.NoCountryDB = !slices.Contains(a.geoFeatures, "geoip-country-v1")
+	}
+	staged, err := a.stageL4Gateway(l4)
+	if err != nil {
+		return fmt.Errorf("stage layer-4 relay: %w", err)
+	}
+	if l4 != nil {
 		if err := a.pushL4WithRetry(ctx, l4); err != nil {
+			staged(false)
 			return err
 		}
 	}
+	staged(true)
 	a.mu.Lock()
 	a.conf = conf
 	a.tierRefresh = false

@@ -672,6 +672,75 @@ test("sampler: sampling and sweep failures retain cadence and exit checks", func
   end)
 end)
 
+test("per-IP admission across workers, mapped IPv4, rollback and dead owners", function()
+  reset()
+  local a = app({access={max_connections=2},new_connections_per_second=4})
+  local _, _, _, key = l4.admit(a,"192.0.2.4",1,11)
+  eq(l4.admit(a,"::ffff:192.0.2.4",1,12),nil)
+  eq(l4.admit(a,"192.0.2.4",1,12),"ip")
+  eq(l4.admit(a,"192.0.2.5",1,12),nil)
+  l4.release(a.id,11,key)
+  eq(l4.admit(a,"192.0.2.4",1,11),nil)
+  eq(l4.sweep({11},100),2)
+  eq(l4.admit(a,"192.0.2.4",101,11),nil)
+end)
+
+test("source rate windows span mapped addresses, reject untrusted PROXY and do not leak slots", function()
+  reset()
+  local a = app({access={trusted_proxy_cidrs={"192.0.2.0/24"},new_connections_per_second=1},
+    accept_proxy_protocol=true})
+  assert(l4.prepare({apps={a}}))
+  eq(l4.admit(a,"198.51.100.8",5,1,"203.0.113.1"),"source")
+  local reason, _, _, key = l4.admit(a,"198.51.100.8",5,1,"192.0.2.9")
+  eq(reason,nil)
+  l4.release(a.id,1,key)
+  eq(l4.admit(a,"::ffff:198.51.100.8",5.9,2,"192.0.2.9"),"ip")
+  eq(ngx.shared.edgeweir_l4_state:get("c|"..a.id),0)
+  eq(l4.admit(a,"198.51.100.8",6,2,"192.0.2.9"),nil)
+end)
+
+test("unknown country and missing database are independent", function()
+  reset()
+  local geo = require("edgeweir.geoip")
+  local lookup = geo.lookup
+  local a=app({access={geo_mode="allow",countries={"DE"},allow_unknown=true},_countries={DE=true}})
+  geo.lookup=function() return nil end
+  eq(l4.admit(a,"192.0.2.1",2,1),"geo")
+  geo.lookup=function() return {} end
+  eq(l4.admit(a,"192.0.2.1",2,1),nil)
+  geo.lookup=function() return {country="US"} end
+  eq(l4.admit(a,"192.0.2.1",2,1),"geo")
+  geo.lookup=lookup
+end)
+
+test("capacity refusal cannot evict an active source", function()
+  reset()
+  local a = app({access={max_connections=1}})
+  local _, _, _, key = l4.admit(a,"192.0.2.1",100,11)
+  local d = ngx.shared.edgeweir_l4_state
+  for i=1,20000 do
+    if not d:safe_add("full-"..i,string.rep("x",140)) then break end
+  end
+  local refused
+  for i=1,255 do
+    if l4.admit(a,"198.51.100."..i,100,12) == "capacity" then refused = true; break end
+  end
+  eq(refused,true)
+  eq(d:get("c|"..key),1)
+  l4.release(a.id,11,key)
+  eq(d:get("c|"..a.id) >= 0,true)
+  d:flush_all()
+  d:flush_expired()
+end)
+
+test("four pipes share one burst and replenish without borrowing", function()
+  reset()
+  for _=1,4 do eq(l4.budget("shared",10,1000,200,1000),50) end
+  eq(l4.budget("shared",10,1000,200,1000),0)
+  eq(l4.budget("shared",10.06,1000,200,1000),50)
+  eq(l4.budget("reverse",10,1000,200,1000),50)
+end)
+
 print(string.format("\n%d passed, %d failed", passed, failed))
 if failed > 0 then
   os.exit(1)

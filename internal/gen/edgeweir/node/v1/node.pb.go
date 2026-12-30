@@ -3794,10 +3794,21 @@ type L4MinuteStats struct {
 	PeakConcurrent uint64 `protobuf:"varint,5,opt,name=peak_concurrent,json=peakConcurrent,proto3" json:"peak_concurrent,omitempty"`
 	// Bytes received from clients and sent to them (counted when a
 	// connection or session ends, and at least once a minute for long ones).
-	BytesReceived uint64 `protobuf:"varint,6,opt,name=bytes_received,json=bytesReceived,proto3" json:"bytes_received,omitempty"`
-	BytesSent     uint64 `protobuf:"varint,7,opt,name=bytes_sent,json=bytesSent,proto3" json:"bytes_sent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BytesReceived   uint64 `protobuf:"varint,6,opt,name=bytes_received,json=bytesReceived,proto3" json:"bytes_received,omitempty"`
+	BytesSent       uint64 `protobuf:"varint,7,opt,name=bytes_sent,json=bytesSent,proto3" json:"bytes_sent,omitempty"`
+	SourceRefused   uint64 `protobuf:"varint,8,opt,name=source_refused,json=sourceRefused,proto3" json:"source_refused,omitempty"`
+	ListRefused     uint64 `protobuf:"varint,9,opt,name=list_refused,json=listRefused,proto3" json:"list_refused,omitempty"`
+	GeoRefused      uint64 `protobuf:"varint,10,opt,name=geo_refused,json=geoRefused,proto3" json:"geo_refused,omitempty"`
+	NodeRefused     uint64 `protobuf:"varint,11,opt,name=node_refused,json=nodeRefused,proto3" json:"node_refused,omitempty"`
+	IpRefused       uint64 `protobuf:"varint,12,opt,name=ip_refused,json=ipRefused,proto3" json:"ip_refused,omitempty"`
+	CapacityRefused uint64 `protobuf:"varint,13,opt,name=capacity_refused,json=capacityRefused,proto3" json:"capacity_refused,omitempty"`
+	WaitMs          uint64 `protobuf:"varint,14,opt,name=wait_ms,json=waitMs,proto3" json:"wait_ms,omitempty"`
+	UdpDrops        uint64 `protobuf:"varint,15,opt,name=udp_drops,json=udpDrops,proto3" json:"udp_drops,omitempty"`
+	RelayFailures   uint64 `protobuf:"varint,16,opt,name=relay_failures,json=relayFailures,proto3" json:"relay_failures,omitempty"`
+	DirectFallbacks uint64 `protobuf:"varint,17,opt,name=direct_fallbacks,json=directFallbacks,proto3" json:"direct_fallbacks,omitempty"`
+	RelayBytes      uint64 `protobuf:"varint,18,opt,name=relay_bytes,json=relayBytes,proto3" json:"relay_bytes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *L4MinuteStats) Reset() {
@@ -3875,6 +3886,83 @@ func (x *L4MinuteStats) GetBytesReceived() uint64 {
 func (x *L4MinuteStats) GetBytesSent() uint64 {
 	if x != nil {
 		return x.BytesSent
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetSourceRefused() uint64 {
+	if x != nil {
+		return x.SourceRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetListRefused() uint64 {
+	if x != nil {
+		return x.ListRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetGeoRefused() uint64 {
+	if x != nil {
+		return x.GeoRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetNodeRefused() uint64 {
+	if x != nil {
+		return x.NodeRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetIpRefused() uint64 {
+	if x != nil {
+		return x.IpRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetCapacityRefused() uint64 {
+	if x != nil {
+		return x.CapacityRefused
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetWaitMs() uint64 {
+	if x != nil {
+		return x.WaitMs
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetUdpDrops() uint64 {
+	if x != nil {
+		return x.UdpDrops
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetRelayFailures() uint64 {
+	if x != nil {
+		return x.RelayFailures
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetDirectFallbacks() uint64 {
+	if x != nil {
+		return x.DirectFallbacks
+	}
+	return 0
+}
+
+func (x *L4MinuteStats) GetRelayBytes() uint64 {
+	if x != nil {
+		return x.RelayBytes
 	}
 	return 0
 }
@@ -7027,8 +7115,10 @@ type ExtensionStatus struct {
 	// and how often a worker tripped the extension.
 	Faults uint64 `protobuf:"varint,6,opt,name=faults,proto3" json:"faults,omitempty"`
 	Trips  uint64 `protobuf:"varint,7,opt,name=trips,proto3" json:"trips,omitempty"`
-	// JSON object, at most 4 KiB: "sidecar" {state, restarts, last_exit,
-	// since, status} and "listeners" (extension version 1.1).
+	// JSON object: "sidecar" {state, restarts, last_exit, since, status,
+	// isolated} and "listeners", up to 4 KiB. Optional sidecar.receipts
+	// maps at most 512 site UUIDs to loaded SHA-256 digests (lowercase
+	// hex). The entire object including receipts is at most 64 KiB.
 	DetailsJson   string `protobuf:"bytes,8,opt,name=details_json,json=detailsJson,proto3" json:"details_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7431,7 +7521,7 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	"\x05stats\x18\x01 \x03(\v2\x1d.edgeweir.node.v1.MinuteStatsR\x05stats\x12%\n" +
 	"\x0ebatch_sequence\x18\x02 \x01(\x04R\rbatchSequence\x12A\n" +
 	"\x0ecomplete_until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rcompleteUntil\x12:\n" +
-	"\bl4_stats\x18\x04 \x03(\v2\x1f.edgeweir.node.v1.L4MinuteStatsR\al4Stats\"\x85\x02\n" +
+	"\bl4_stats\x18\x04 \x03(\v2\x1f.edgeweir.node.v1.L4MinuteStatsR\al4Stats\"\x86\x05\n" +
 	"\rL4MinuteStats\x122\n" +
 	"\x06minute\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06minute\x12\x15\n" +
 	"\x06app_id\x18\x02 \x01(\tR\x05appId\x12 \n" +
@@ -7440,7 +7530,22 @@ const file_edgeweir_node_v1_node_proto_rawDesc = "" +
 	"\x0fpeak_concurrent\x18\x05 \x01(\x04R\x0epeakConcurrent\x12%\n" +
 	"\x0ebytes_received\x18\x06 \x01(\x04R\rbytesReceived\x12\x1d\n" +
 	"\n" +
-	"bytes_sent\x18\a \x01(\x04R\tbytesSent\"Z\n" +
+	"bytes_sent\x18\a \x01(\x04R\tbytesSent\x12%\n" +
+	"\x0esource_refused\x18\b \x01(\x04R\rsourceRefused\x12!\n" +
+	"\flist_refused\x18\t \x01(\x04R\vlistRefused\x12\x1f\n" +
+	"\vgeo_refused\x18\n" +
+	" \x01(\x04R\n" +
+	"geoRefused\x12!\n" +
+	"\fnode_refused\x18\v \x01(\x04R\vnodeRefused\x12\x1d\n" +
+	"\n" +
+	"ip_refused\x18\f \x01(\x04R\tipRefused\x12)\n" +
+	"\x10capacity_refused\x18\r \x01(\x04R\x0fcapacityRefused\x12\x17\n" +
+	"\await_ms\x18\x0e \x01(\x04R\x06waitMs\x12\x1b\n" +
+	"\tudp_drops\x18\x0f \x01(\x04R\budpDrops\x12%\n" +
+	"\x0erelay_failures\x18\x10 \x01(\x04R\rrelayFailures\x12)\n" +
+	"\x10direct_fallbacks\x18\x11 \x01(\x04R\x0fdirectFallbacks\x12\x1f\n" +
+	"\vrelay_bytes\x18\x12 \x01(\x04R\n" +
+	"relayBytes\"Z\n" +
 	"\x15ReportStatsV2Response\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\rR\baccepted\x12%\n" +
 	"\x0ebatch_sequence\x18\x02 \x01(\x04R\rbatchSequence\"/\n" +

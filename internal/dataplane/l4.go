@@ -16,6 +16,7 @@ import (
 // control API forwards it to the stream subsystem (lua/edgeweir/l4.lua),
 // whose shared dicts the http side cannot reach.
 type L4Table struct {
+	NoCountryDB bool             `json:"no_country_db,omitempty"`
 	Revision    uint64           `json:"revision,string"`
 	ContentHash string           `json:"content_hash"`
 	Apps        []configir.L4App `json:"apps"`
@@ -81,6 +82,18 @@ func (s *L4Status) InSync(t *L4Table) bool {
 // the highest concurrent count seen, bytes from and to clients (counted
 // while connections run).
 type L4MinuteStats struct {
+	SourceRefused   uint64 `json:"source_refused"`
+	ListRefused     uint64 `json:"list_refused"`
+	GeoRefused      uint64 `json:"geo_refused"`
+	NodeRefused     uint64 `json:"node_refused"`
+	IpRefused       uint64 `json:"ip_refused"`
+	CapacityRefused uint64 `json:"capacity_refused"`
+	WaitMs          uint64 `json:"wait_ms"`
+	UdpDrops        uint64 `json:"udp_drops"`
+	RelayFailures   uint64 `json:"relay_failures"`
+	DirectFallbacks uint64 `json:"direct_fallbacks"`
+	RelayBytes      uint64 `json:"relay_bytes"`
+
 	Minute         int64  `json:"minute"`
 	AppID          string `json:"app_id"`
 	Connections    uint64 `json:"connections"`

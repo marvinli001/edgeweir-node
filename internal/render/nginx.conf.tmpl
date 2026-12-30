@@ -957,6 +957,8 @@ stream {
     lua_socket_log_errors off;
     init_by_lua_block {
         require("edgeweir.l4").init({
+            geoip_socket = "{{ if .GeoIPServed }}{{ .GeoIPSocket }}{{ end }}",
+            gateway = "unix:{{ .L4Socket }}.hop",
             resolvers = { {{- range $i, $r := .Resolvers }}{{ if $i }}, {{ end }}"{{ $r }}"{{ end -}} },
             ipv6 = {{ .ResolverIPv6 }},
             conf_id = "{{ .ConfID }}",
@@ -998,12 +1000,15 @@ stream {
         ssl_client_hello_by_lua_block { require("edgeweir.l4").client_hello() }
         ssl_certificate_by_lua_block { require("edgeweir.l4").certificate() }
 {{- end }}
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread({{ .Relay }}) }
 {{- if .Relay }}
         # nginx would send the load balancer's address: the relay passes on
         # the client's from the header it received.
         content_by_lua_block { require("edgeweir.l4").relay() }
 {{- else }}
+{{- if .BufferedUDP }}
+        proxy_buffer_size 64k;
+{{- end }}
         proxy_pass edgeweir_l4;
 {{- if .ProxyProtocol }}
         proxy_protocol {{ .ProxyProtocol }};

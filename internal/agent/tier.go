@@ -54,7 +54,7 @@ func (a *Agent) tierFeatures() []string {
 		return nil
 	}
 	if id := a.channel.Identity(); id != nil && tierUpperCapable(id.Certificate) {
-		return []string{configir.FeatureTierUpper}
+		return []string{configir.FeatureTierUpper, configir.FeatureL4RelayTCP, configir.FeatureL4RelayUDP}
 	}
 	return nil
 }

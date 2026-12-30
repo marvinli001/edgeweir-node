@@ -77,6 +77,7 @@ local cjson = require("cjson.safe")
 local ipaddr = require("edgeweir.ipaddr")
 local expressions = require("edgeweir.expressions")
 local dns = require("edgeweir.dns")
+local geoip = require("edgeweir.geoip")
 local proxyproto = require("edgeweir.proxyproto")
 
 local _M = {}
@@ -170,6 +171,15 @@ function _M.prepare(doc)
     if not whole(a.max_fails, 1, 100) or not whole(a.fail_timeout, 1, 3600) or not whole(a.connect_timeout_ms, 1, 60000)
         or not whole(a.idle_timeout, 1, 86400) then
       return nil, "application " .. a.id .. ": invalid health check or timeouts"
+    end
+    if a.access then
+      local ac = a.access
+      if ac.trusted_proxy_cidrs then a._trusted = expressions.ip_set(ac.trusted_proxy_cidrs) end
+      if ac.geo_mode then
+        a._no_country_db = doc.no_country_db
+        a._countries = {}
+        for _, country in ipairs(ac.countries) do a._countries[country] = true end
+      end
     end
     a.max_connections = tonumber(a.max_connections) or 0
     a.new_connections_per_second = tonumber(a.new_connections_per_second) or 0
@@ -303,7 +313,7 @@ function _M.replace(raw)
     return nil, "revision must be a decimal string", 400
   end
   local d = dict()
-  local locked, lerr = d:add("#lock", true, 30)
+  local locked, lerr = d:safe_add("#lock", true, 30)
   if not locked then
     if lerr == "exists" then
       return nil, "another update is in progress", 409
@@ -383,9 +393,10 @@ function _M.failure(app, origin_id, now, why)
   now = now or ngx.now()
   local d = state()
   local k = app.id .. "|" .. origin_id
-  local n = d:incr("f|" .. k, 1, 0, app.fail_timeout)
+  d:safe_add("f|" .. k, 0, app.fail_timeout)
+  local n = d:incr("f|" .. k, 1)
   if n and n >= app.max_fails then
-    d:set("d|" .. k, now + app.fail_timeout, app.fail_timeout)
+    d:safe_set("d|" .. k, now + app.fail_timeout, app.fail_timeout)
     d:delete("f|" .. k)
     ngx.log(ngx.WARN, "edgeweir: layer-4 application ", app.id, " origin ", origin_id, " down for ",
       app.fail_timeout, " s after ", n, " failure(s)", why and (": " .. why) or "")
@@ -504,45 +515,113 @@ local function listed(matchers, addr)
   return false
 end
 
--- admit decides a new connection or session from addr. Returns nil and
--- the node's concurrent count when it may proceed, or the reason of the
--- refusal: "allow_list", "block_list", "rate", "limit".
-function _M.admit(app, addr, now, pid)
-  if app._allow and not listed(app._allow, addr) then
-    return "allow_list"
+local function normalize(addr)
+  local a = ipaddr.parse(addr)
+  if not a then return nil end
+  if #a == 16 and a[11] == 255 and a[12] == 255 then
+    local v4 = ipaddr.embedded_ipv4(a)
+    if v4 then a = v4 end
   end
-  if app._block and listed(app._block, addr) then
-    return "block_list"
-  end
-  local d = state()
-  if app.new_connections_per_second > 0 then
-    local n = d:incr("n|" .. app.id .. "|" .. floor(now), 1, 0, 2)
-    if n and n > app.new_connections_per_second then
-      return "rate"
-    end
-  end
-  local c = d:incr("c|" .. app.id, 1, 0) or 1
-  if app.max_connections > 0 and c > app.max_connections then
-    d:incr("c|" .. app.id, -1, 0)
-    return "limit"
-  end
-  d:incr("p|" .. pid .. "|" .. app.id, 1, 0)
-  return nil, c
+  return ipaddr.format(a)
 end
 
--- release ends an admitted connection of worker pid.
-function _M.release(app_id, pid)
+-- Never let a counter allocation evict a live worker, rate window or bucket.
+local function increment(d, key, ttl)
+  local ok, err = d:safe_add(key, 0, ttl or 0)
+  if not ok and err ~= "exists" then return nil end
+  return d:incr(key, 1)
+end
+
+local function drop(d, key, pid)
+  local pkey = "p|" .. pid .. "|" .. key
+  local p = d:incr(pkey, -1)
+  if not p then return end
+  if p == 0 then d:delete(pkey) end
+  local ckey = "c|" .. key
+  local n = d:incr(ckey, -1)
+  if n == 0 and find(key, "|", 1, true) and d:safe_add("lock|" .. key, true, 1) then
+    if d:get(ckey) == 0 then d:delete(ckey) end
+    d:delete("lock|" .. key)
+  end
+end
+
+local function take(d, key, pid, limit, rate, now)
+  local nkey = "n|" .. key .. "|" .. floor(now)
+  if rate > 0 and (d:get(nkey) or 0) >= rate then return "rate" end
+  if not increment(d, "p|" .. pid .. "|" .. key) then return "capacity" end
+  local n = increment(d, "c|" .. key)
+  if not n then
+    local pk = "p|" .. pid .. "|" .. key
+    if d:incr(pk, -1) == 0 then d:delete(pk) end
+    return "capacity"
+  end
+  if limit > 0 and n > limit then
+    drop(d, key, pid)
+    return "limit"
+  end
+  if rate > 0 then
+    local count = increment(d, nkey, 2)
+    if not count or count > rate then
+      drop(d, key, pid)
+      return count and "rate" or "capacity"
+    end
+  end
+  return nil, n
+end
+
+function _M.admit(app, addr, now, pid, peer)
+  local ac = app.access
+  if ac or app.hop or app.bandwidth then
+    if app.accept_proxy_protocol and (not app._trusted or not peer or not app._trusted(normalize(peer))) then return "source" end
+    addr = addr and normalize(addr)
+    if not addr then return "source" end
+  end
+  if app._allow and not listed(app._allow, addr) then return "allow_list" end
+  if app._block and listed(app._block, addr) then return "block_list" end
+  if app._countries then
+    local record = not app._no_country_db and geoip.lookup(addr)
+    if not record then
+      if not ac.allow_missing_database then return "geo" end
+    elseif not record.country or record.country == "" then
+      if not ac.allow_unknown then return "geo" end
+    elseif (ac.geo_mode == "allow") ~= (app._countries[record.country] == true) then
+      return "geo"
+    end
+  end
   local d = state()
-  local c = d:incr("c|" .. app_id, -1, 0)
-  if c and c < 0 then
-    -- A sweep took back a count this worker still held (it cannot tell a
-    -- dead worker from one it did not know yet); never below zero.
-    d:incr("c|" .. app_id, -c, 0)
+  if not d:get("pid|" .. pid) and not d:safe_set("pid|" .. pid, now) then return "capacity" end
+  local reason, n = take(d, app.id, pid, app.max_connections, app.new_connections_per_second, now)
+  if reason then return reason end
+  if ac and ((ac.max_connections or 0) > 0 or (ac.new_connections_per_second or 0) > 0) then
+    local key = app.id .. "|" .. addr
+    local lock = "lock|" .. key
+    local locked, err = d:safe_add(lock, true, 1)
+    for _ = 1, 20 do
+      if locked or err ~= "exists" then break end
+      ngx.sleep(0.001)
+      locked, err = d:safe_add(lock, true, 1)
+    end
+    if locked then
+      reason = take(d, key, pid, ac.max_connections or 0, ac.new_connections_per_second or 0, now)
+      if d:get("c|" .. key) == 0 then d:delete("c|" .. key) end
+      d:delete(lock)
+    else
+      reason = "capacity"
+    end
+    if reason then
+      drop(d, app.id, pid)
+      if app.new_connections_per_second > 0 then d:incr("n|" .. app.id .. "|" .. floor(now), -1) end
+      return reason == "capacity" and reason or "ip"
+    end
+    return nil, n, addr, key
   end
-  local p = d:incr("p|" .. pid .. "|" .. app_id, -1, 0)
-  if p and p <= 0 then
-    d:delete("p|" .. pid .. "|" .. app_id)
-  end
+  return nil, n, addr
+end
+
+function _M.release(app_id, pid, ip_key)
+  local d = state()
+  if ip_key then drop(d, ip_key, pid) end
+  drop(d, app_id, pid)
 end
 
 -- sweep takes back the counts of worker processes that are gone (pids:
@@ -576,11 +655,15 @@ function _M.sweep(pids, now)
         local n = d:get(k) or 0
         d:delete(k)
         if n > 0 then
-          local c = d:incr("c|" .. app, -n, 0)
-          if c and c < 0 then
-            d:incr("c|" .. app, -c, 0)
+          local c = d:incr("c|" .. app, -n)
+          if c == 0 and find(app, "|", 1, true) and d:safe_add("lock|" .. app, true, 1) then
+            if d:get("c|" .. app) == 0 then d:delete("c|" .. app) end
+            d:delete("lock|" .. app)
           end
-          taken = taken + n
+          if c and c < 0 then
+            d:incr("c|" .. app, -c)
+          end
+          if not find(app, "|", 1, true) then taken = taken + n end
           ngx.log(ngx.WARN, "edgeweir: layer-4 application ", app, ": ", n,
             " connection(s) of worker ", pid, " that ended without logging them released")
         end
@@ -628,7 +711,7 @@ function _M.account(e, rx, tx, now)
   end
 end
 
-local FIELDS = { conn = "connections", refused = "refused", peak = "peak_concurrent", rx = "bytes_received", tx = "bytes_sent" }
+local FIELDS = { source="source_refused", allow_list="list_refused", block_list="list_refused",geo="geo_refused", rate="node_refused",limit="node_refused",ip="ip_refused",capacity="capacity_refused",wait="wait_ms", conn = "connections", refused = "refused", peak = "peak_concurrent", rx = "bytes_received", tx = "bytes_sent" }
 
 -- drain returns and deletes the counters of completed minutes (before the
 -- minute of now): {minute, app_id, connections, refused, peak_concurrent,
@@ -638,7 +721,7 @@ function _M.drain(now)
   local current = minute(now or ngx.time())
   local buckets, list = {}, {}
   for _, k in ipairs(s:get_keys(0)) do
-    local m, app, metric = k:match("^(%d+)|(.+)|(%a+)$")
+    local m, app, metric = k:match("^(%d+)|(.+)|([%a_]+)$")
     local field = FIELDS[metric]
     m = tonumber(m)
     if m and field and m < current then
@@ -651,7 +734,7 @@ function _M.drain(now)
         buckets[bk] = b
         list[#list + 1] = b
       end
-      b[field] = b[field] + (v or 0)
+      b[field] = (b[field] or 0) + (v or 0)
     end
   end
   table.sort(list, function(a, b)
@@ -729,6 +812,8 @@ end
 function _M.init(opts)
   opts = opts or {}
   _M.conf_id = type(opts.conf_id) == "string" and opts.conf_id or ""
+  geoip.socket = opts.geoip_socket or ""
+  _M.gateway = opts.gateway
   dns.configure(opts.resolvers, opts.ipv6)
   require("edgeweir.l4control")
 end
@@ -757,7 +842,7 @@ local function sampler(premature)
       ticks = ticks + 1
       if ticks % _M.SWEEP_EVERY == 0 then
         local pids = ngx.worker.pids and ngx.worker.pids()
-        if pids and #pids > 0 and state():add("#sweep", pid, _M.SAMPLE_INTERVAL * _M.SWEEP_EVERY - 1) then
+        if pids and #pids > 0 and state():safe_add("#sweep", pid, _M.SAMPLE_INTERVAL * _M.SWEEP_EVERY - 1) then
           ok, err = pcall(_M.sweep, pids, now)
           if not ok then
             ngx.log(ngx.ERR, "edgeweir: layer-4 connection sweep failed: ", err)
@@ -772,7 +857,7 @@ end
 
 function _M.init_worker()
   math.randomseed(ngx.now() * 1000 + ngx.worker.pid())
-  state():set("pid|" .. ngx.worker.pid(), ngx.now())
+  if not state():safe_set("pid|" .. ngx.worker.pid(), ngx.now()) then ngx.log(ngx.ERR, "edgeweir: layer-4 worker registration full") end
   local ok, err = ngx.timer.at(0, sampler)
   if not ok then
     ngx.log(ngx.ERR, "edgeweir: cannot start the layer-4 sampler: ", err)
@@ -800,7 +885,23 @@ local function client(var)
   return var.remote_addr, var.remote_port, var.server_addr, var.server_port
 end
 
-function _M.preread()
+local function gateway(ctx, peer, udp)
+  local sock = ngx.socket.tcp()
+  local timeout = ctx.app.connect_timeout_ms + 100
+  sock:settimeout(timeout)
+  local req = cjson.encode({app=ctx.app.id, origin=peer.origin.id, hash=ctx.hash,
+    protocol=ctx.app.protocol, source=ctx.source, port=ctx.port, revision=ctx.revision})
+  if not sock:connect(_M.gateway) or not sock:send(req .. "\n") then sock:close(); return nil end
+  if udp then
+    local port = tonumber((sock:receive("*l")))
+    sock:close()
+    return port
+  end
+  if sock:receive(1) ~= "+" then sock:close(); return nil end
+  return sock
+end
+
+function _M.preread(relay_listener)
   local var = ngx.var
   local now = ngx.now()
   local doc = _M.current()
@@ -811,21 +912,45 @@ function _M.preread()
     warn_once(key, "edgeweir: no layer-4 application for ", key, " (yet); connection closed")
     return ngx.exit(ngx.ERROR)
   end
+  -- During a reload an old native listener must not bypass a new policy.
+  if protocol == "tcp" and not relay_listener and (app.bandwidth or app.hop) then return ngx.exit(ngx.ERROR) end
   local ctx = { app = app, try = 0 }
   ngx.ctx.edgeweir_l4 = ctx
   local addr = client(var)
   local pid = ngx.worker.pid()
-  local refused, concurrent = _M.admit(app, addr, now, pid)
+  if app.accept_proxy_protocol and app.access then addr = var.proxy_protocol_addr end
+  local refused, concurrent, source, ip_key = _M.admit(app, addr, now, pid, var.remote_addr)
   if refused then
     ctx.refused = true
+    _M.count(app.id, refused, 1, now)
+    if refused == "capacity" then warn_once("capacity", "edgeweir: layer-4 state full") end
     _M.count(app.id, "refused", 1, now)
     return ngx.exit(403)
   end
-  ctx.pid = pid
+  ctx.pid, ctx.source, ctx.ip_key = pid, source, ip_key
   _M.count(app.id, "conn", 1, now)
   _M.peak(app.id, concurrent, now)
   live[var.connection] = { app = app.id, r = get_request and get_request(), rx = 0, tx = 0 }
-  ctx.peers = _M.peers(app, doc, now, tonumber(var.server_port))
+  ctx.port, ctx.revision, ctx.hash = tonumber(var.server_port), doc.revision, doc.content_hash
+  if app.hop or (protocol == "udp" and app.bandwidth) then
+    ctx.peers = {}
+    for _, o in ipairs(_M.order(app, now)) do
+      local peer = {origin=o}
+      if protocol == "udp" then
+        local port = gateway(ctx, peer, true)
+        if port then
+          peer.ip, peer.port = "127.0.0.1", port
+          ctx.peers[1] = peer
+          break
+        end
+        _M.failure(app, o.id, ngx.now(), "association failed")
+      else
+        ctx.peers[#ctx.peers + 1] = peer
+      end
+    end
+  else
+    ctx.peers = _M.peers(app, doc, now, ctx.port)
+  end
   if #ctx.peers == 0 then
     warn_once("none:" .. app.id, "edgeweir: layer-4 application ", app.id, ": no usable origin")
     return ngx.exit(502)
@@ -908,22 +1033,65 @@ function _M.balance()
   end
 end
 
+-- Virtual finish time of the bytes already admitted. No future reservations:
+-- a cancelled connection never leaves another worker waiting for unsent data.
+function _M.budget(key, now, rate, burst, want)
+  if not rate or rate == 0 then return want end
+  if not burst or burst == 0 then burst = rate end
+  local d = state()
+  local lock = "b|" .. key
+  local ok, err = d:safe_add(lock, true, 1)
+  if not ok then
+    if err == "exists" then return 0, 0.002 end
+    return nil
+  end
+  local base = math.max(d:get(key) or now, now)
+  local n = math.min(want, burst, math.max(1, math.ceil(rate / 20)))
+  local wait = base - now + (n - burst) / rate - 1e-9
+  if wait <= 0 then
+    ok = d:safe_set(key, base + n / rate, math.ceil(burst / rate) + 1)
+  end
+  d:delete(lock)
+  if not ok then return nil end
+  if wait > 0 then return 0, math.max(0.001, math.min(wait, 1)) end
+  return n
+end
+
 -- pipe copies from one socket to the other until a side closes, a write
 -- fails, or neither direction moved data for the idle timeout (state.last
 -- is the last activity of either direction).
-local function pipe(from, to, counters, field, state, idle)
+local function pipe(from, to, counters, field, state, idle, ctx)
+  local key = field .. "|" .. ctx.app.id .. "|" .. ctx.source
+  local dir = field == "rx" and "upload" or "download"
   while true do
     local data, err = from:receiveany(_M.RELAY_BUFFER)
     if data then
-      counters[field] = counters[field] + #data
-      state.last = ngx.now()
-      local ok = to:send(data)
-      if not ok then
-        return
+      local offset = 1
+      while offset <= #data do
+        local current = _M.lookup(_M.current(), "tcp", ctx.port)
+        local bw = (current and current.id == ctx.app.id and current or ctx.app).bandwidth
+        local n, wait = _M.budget(key, ngx.now(), bw and bw[dir .. "_bytes_per_second"],
+          bw and bw[dir .. "_burst"], #data - offset + 1)
+        if not n then
+          _M.count(ctx.app.id, "capacity", 1, ngx.now())
+          warn_once("budget", "edgeweir: shared bandwidth state full")
+          return
+        end
+        if n == 0 then
+          state.sleepers = state.sleepers + 1
+          local start = ngx.now()
+          ngx.sleep(wait)
+          state.sleepers = state.sleepers - 1
+          _M.count(ctx.app.id, "wait", floor((ngx.now() - start) * 1000 + 0.5), ngx.now())
+        else
+          if not to:send(sub(data, offset, offset + n - 1)) then return end
+          counters[field] = counters[field] + n
+          offset = offset + n
+        end
+        state.last = ngx.now()
       end
-      state.last = ngx.now()
     elseif err == "timeout" then
-      if ngx.now() - state.last >= idle then
+      if state.sleepers == 0 and ngx.now() - state.last >= idle then
         return
       end
     else
@@ -941,11 +1109,18 @@ function _M.relay()
   local idle_ms = app.idle_timeout * 1000
   local up, peer
   for i, p in ipairs(ctx.peers) do
-    local sock = ngx.socket.tcp()
-    sock:settimeouts(app.connect_timeout_ms, idle_ms, math.min(idle_ms, _M.RELAY_TICK_MS))
+    local sock, ok, err
     ctx.try = i
-    local ok, err = sock:connect(p.ip, p.port)
+    if app.hop then
+      sock = gateway(ctx, p, false)
+      ok = sock ~= nil
+    else
+      sock = ngx.socket.tcp()
+      sock:settimeout(app.connect_timeout_ms)
+      ok, err = sock:connect(p.ip, p.port)
+    end
     if ok then
+      sock:settimeouts(app.connect_timeout_ms, idle_ms, math.min(idle_ms, _M.RELAY_TICK_MS))
       up, peer = sock, p
       break
     end
@@ -961,7 +1136,7 @@ function _M.relay()
   local header
   if app.proxy_protocol_version == 2 then
     header = proxyproto.v2(src, dst, sport, dport)
-  else
+  elseif app.proxy_protocol_version == 1 then
     header = proxyproto.v1(src, dst, sport, dport)
   end
   local counters = { rx = 0, tx = 0 }
@@ -970,16 +1145,16 @@ function _M.relay()
     e.r, e.relay = nil, counters
   end
   ctx.counters = counters
-  if not up:send(header) then
+  if header and not up:send(header) then
     up:close()
     return
   end
   local down = ngx.req.socket(true)
   down:settimeouts(app.connect_timeout_ms, idle_ms, math.min(idle_ms, _M.RELAY_TICK_MS))
-  local state = { last = ngx.now() }
+  local state = { last = ngx.now(), sleepers = 0 }
   local idle = app.idle_timeout
-  local t1 = ngx.thread.spawn(pipe, down, up, counters, "rx", state, idle)
-  local t2 = ngx.thread.spawn(pipe, up, down, counters, "tx", state, idle)
+  local t1 = ngx.thread.spawn(pipe, down, up, counters, "rx", state, idle, ctx)
+  local t2 = ngx.thread.spawn(pipe, up, down, counters, "tx", state, idle, ctx)
   ngx.thread.wait(t1, t2)
   -- The other direction may still wait for data: stop it before closing.
   ngx.thread.kill(t1)
@@ -1004,7 +1179,7 @@ function _M.log()
       _M.account(e, var.bytes_received, var.bytes_sent, now)
     end
   end
-  _M.release(app.id, ctx.pid)
+  _M.release(app.id, ctx.pid, ctx.ip_key)
   -- The relay recorded its own attempts; nginx's last attempt connected
   -- unless the session ended with 502 (no origin could be reached).
   if not ctx.relayed and ctx.try > 0 then

@@ -321,6 +321,7 @@ type Agent struct {
 	desired   *dataplane.SiteTable // table the data plane must serve
 	// desiredL4 is the layer-4 table the stream subsystem must serve (nil:
 	// the plan has no layer-4 applications, nginx.conf no stream block).
+	hops         l4Gateway
 	desiredL4    *dataplane.L4Table
 	creds        map[string]configir.Credential
 	certificates map[string]configir.Certificate
@@ -525,6 +526,7 @@ func (a *Agent) run(parent context.Context) error {
 		return err
 	}
 	defer unlock()
+	defer a.hops.close()
 	if err := a.loadHealthCertificate(); err != nil {
 		return err
 	}
@@ -819,6 +821,9 @@ func (a *Agent) buildOptions() configir.Options {
 	if a.channel != nil {
 		opts.ClusterID = a.channel.Identity().ClusterID
 	}
+	// Also validate the LKG before the control channel has opened. The
+	// gateway loads the key pair from disk before it can activate the plan.
+	opts.ExtraFeatures = append(opts.ExtraFeatures, configir.FeatureL4RelayTCP, configir.FeatureL4RelayUDP)
 	return opts
 }
 
