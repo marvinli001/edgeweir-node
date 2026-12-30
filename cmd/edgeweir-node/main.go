@@ -287,6 +287,7 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 		tokenFile     = fs.String("token-file", "", "read the single-use enrollment token from this file (surrounding whitespace is ignored)")
 		caSHA256      = fs.String("ca-sha256", "", "SHA-256 of the console's internal CA certificate (DER, hex) from the install command (required)")
 		serverName    = fs.String("server-name", "", "TLS server name to verify (default: host of --server)")
+		luaDir        = fs.String("lua-dir", defaultLuaDir, "installed directory containing edgeweir/*.lua (same as run)")
 		stateDir      = fs.String("state-dir", defaultStateDir, "state directory for the node identity")
 		force         = fs.Bool("force", false, "replace an existing identity (re-enroll)")
 		ifNotEnrolled = fs.Bool("if-not-enrolled", false, "succeed without a token when the node is already enrolled with the console of --ca-sha256 (exit 11 when enrolled with another one)")
@@ -354,8 +355,10 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 		engineVersion = v
 	}
 	vcancel()
+	info := hostinfo.Collect(engineVersion)
+	info.SupportedFeatures = append(info.SupportedFeatures, agent.StorageFeatures(*luaDir)...)
 	id, err := enroll.Run(ctx, enroll.Options{
-		Info:       hostinfo.Collect(engineVersion),
+		Info:       info,
 		ServerURL:  *server,
 		Token:      tok,
 		CASHA256:   *caSHA256,

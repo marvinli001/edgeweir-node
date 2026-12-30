@@ -1,8 +1,9 @@
 package configir
 
 import (
-	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
 	"testing"
+
+	nodev1 "github.com/marvinli001/edgeweir-node/internal/gen/edgeweir/node/v1"
 )
 
 func TestOBS(t *testing.T) {

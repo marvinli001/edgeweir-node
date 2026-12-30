@@ -249,7 +249,7 @@ AWS EC2／Lightsail 的公网 IPv4 可能不在本机网卡上。节点识别 AW
 ## 命令行
 
 ```text
-EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--force | --if-not-enrolled]
+EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--lua-dir DIR] [--force | --if-not-enrolled]
 edgeweir-node enroll --server URL --token-file PATH --ca-sha256 HEX ...
 edgeweir-node run [--manage-nginx] [--state-dir DIR] [--nginx-bin BIN] [--nginx-prefix DIR]
                   [--lua-dir DIR] [--cache-dir DIR] [--control-socket PATH] [--default-port 80]
@@ -284,6 +284,7 @@ edgeweir-node version
 | `--token-file` | 无 | 一次性 token 文件（忽略首尾空白） |
 | `--token` | 无 | 一次性 token；出现在进程列表中，优先用 `EDGEWEIR_TOKEN` 或 `--token-file` |
 | `--server-name` | `--server` 的主机名 | 校验的 TLS 服务器名 |
+| `--lua-dir` | `/usr/share/edgeweir-node/lua` | `edgeweir/*.lua` 所在目录 |
 | `--state-dir` | `/var/lib/edgeweir-node` | 状态目录 |
 | `--force` | 关 | 替换已有身份（重新注册）；`run` 运行时拒绝，先停止节点（如 `systemctl stop edgeweir-node`） |
 | `--if-not-enrolled` | 关 | 已用 `--ca-sha256` 的控制台注册时直接成功（不需要 token，不发请求）；身份属于其他控制台时退出码 11。与 `--force` 互斥 |
@@ -506,6 +507,8 @@ gh attestation verify edgeweir-node_<版本>_linux_amd64.tar.gz --repo marvinli0
 `extensions-cache-only-v1` 依赖带请求级只读补丁的 edgeweir-openresty 1.31.1.1-7。Agent 启动时探测符号。先升级运行时和全部目标节点，核对控制台的节点能力与保护回执，再下发启用配置。停用扩展后保留匹配请求的拒绝约束，不要让不支持约束的节点接收旧页面流量。使用 `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` 验证新鲜命中、冷缓存和过期后台路径。
 
 ## 华为云 OBS
+
+自定义 Lua 安装目录时，`enroll` 与 `run` 使用同一个 `--lua-dir`。加入已启用 OBS 的集群前须安装签名模块和配套回源脚本。
 
 `origin-obs-v1` 需要配套的 agent 和 OBS Lua 模块。仅直连桶的节点为 GET、HEAD 添加 [OBS 原生 Header 签名](https://support.huaweicloud.com/api-obs/obs_04_0010.html)。使用 HTTPS 校验区域桶域名，不做匿名探测，不跟随重定向。节点状态目录须保密，`credentials.json` 的 OBS 凭据使用本机 `obs.key`（0600）加密。降级前移除 OBS 源站并确认配置已应用。
 

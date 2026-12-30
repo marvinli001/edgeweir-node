@@ -37,6 +37,22 @@ func (a *Agent) extraFeatures() []string {
 	return out
 }
 
+// StorageFeatures checks the same installed data plane at enrollment and heartbeat.
+func StorageFeatures(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "obs.lua"))
+	if err != nil || len(source) == 0 {
+		return nil
+	}
+	wiring, err := os.ReadFile(filepath.Join(dir, "edgeweir", "origin.lua"))
+	if err != nil || !bytes.Contains(wiring, []byte("edgeweir.obs")) {
+		return nil
+	}
+	return []string{configir.FeatureOBS}
+}
+
 var errNoModSecurity = errors.New("no ModSecurity module")
 
 // detectModules finds the optional OpenResty modules this node can use:
@@ -50,11 +66,7 @@ func (a *Agent) detectModules(ctx context.Context) {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
 	if dir := a.cfg.Render.LuaDir; dir != "" {
-		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "obs.lua")); err == nil && len(source) > 0 {
-			if wiring, err := os.ReadFile(filepath.Join(dir, "edgeweir", "origin.lua")); err == nil && bytes.Contains(wiring, []byte("edgeweir.obs")) {
-				features = append(features, configir.FeatureOBS)
-			}
-		}
+		features = append(features, StorageFeatures(dir)...)
 		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "puzzle.lua")); err == nil && len(source) > 0 {
 			features = append(features, configir.FeatureChallengeV4)
 		}

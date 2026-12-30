@@ -2,9 +2,11 @@ package agent
 
 import (
 	"bytes"
-	"github.com/marvinli001/edgeweir-node/internal/configir"
 	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/marvinli001/edgeweir-node/internal/configir"
 )
 
 func TestOBSRestart(t *testing.T) {
@@ -22,5 +24,21 @@ func TestOBSRestart(t *testing.T) {
 	a.loadCredentials()
 	if a.creds["obs"] != c {
 		t.Fatal("lost credential")
+	}
+}
+
+func TestOBSInstalled(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "edgeweir"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "edgeweir", "obs.lua"), []byte("return {}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if len(StorageFeatures(dir)) != 0 {
+		t.Fatal("advertised OBS without proxy wiring")
+	}
+	if features := StorageFeatures("../../lua"); len(features) != 1 || features[0] != configir.FeatureOBS {
+		t.Fatal("OBS missing from installed features")
 	}
 }

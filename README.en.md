@@ -249,7 +249,7 @@ Nodes and probes reach the console at the URL in `identity.json` (`probe.json`) 
 ## Command line
 
 ```text
-EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--force | --if-not-enrolled]
+EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--lua-dir DIR] [--force | --if-not-enrolled]
 edgeweir-node enroll --server URL --token-file PATH --ca-sha256 HEX ...
 edgeweir-node run [--manage-nginx] [--state-dir DIR] [--nginx-bin BIN] [--nginx-prefix DIR]
                   [--lua-dir DIR] [--cache-dir DIR] [--control-socket PATH] [--default-port 80]
@@ -284,6 +284,7 @@ edgeweir-node version
 | `--token-file` | none | One-time token file (surrounding whitespace ignored) |
 | `--token` | none | One-time token; visible in the process list, prefer `EDGEWEIR_TOKEN` or `--token-file` |
 | `--server-name` | host of `--server` | TLS server name to verify |
+| `--lua-dir` | `/usr/share/edgeweir-node/lua` | Directory containing `edgeweir/*.lua` |
 | `--state-dir` | `/var/lib/edgeweir-node` | State directory |
 | `--force` | off | Replace an existing identity (re-enroll); refused while `run` runs, stop the node first (e.g. `systemctl stop edgeweir-node`) |
 | `--if-not-enrolled` | off | Succeed when already enrolled with the console of `--ca-sha256` (no token needed, nothing sent); exit 11 when the identity belongs to another console. Excludes `--force` |
@@ -508,6 +509,8 @@ Bundled GeoIP data: [IPinfo Lite](https://ipinfo.io/lite), [CC BY-SA 4.0](https:
 extensions-cache-only-v1 requires the request-level cache patch in edgeweir-openresty 1.31.1.1-7. The agent probes the runtime at startup. Upgrade the runtime and all target nodes and check their capability and protection receipts before activation. Keep rejection records after disable and keep old clients off incompatible nodes. Run `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` to verify fresh, cold and expired entries.
 
 ## Huawei Cloud OBS
+
+With a custom Lua installation, pass the same `--lua-dir` to `enroll` and `run`. Enrollment in a cluster using OBS requires the signing module and its proxy integration.
 
 `origin-obs-v1` requires the agent and the installed OBS Lua module. Only the node connecting to the bucket signs GET and HEAD with [native OBS header authentication](https://support.huaweicloud.com/api-obs/obs_04_0010.html). It verifies the regional virtual host over HTTPS, skips anonymous probes and never follows redirects. Keep the private node state protected. OBS credentials in `credentials.json` are encrypted using `obs.key` (0600). Remove OBS origins and confirm activation before downgrading.
 
