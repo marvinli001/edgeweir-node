@@ -1758,7 +1758,7 @@ stream {
         require("edgeweir.l4").init({
             resolvers = {"127.0.0.11"},
             ipv6 = true,
-            conf_id = "c129706ac4f7010d",
+            conf_id = "ab4469b7467afdb0",
         })
     }
     init_worker_by_lua_block { require("edgeweir.l4").init_worker() }
