@@ -208,7 +208,7 @@ function _M.client_hello()
     return ngx.exit(ngx.ERROR)
   end
   -- JA4 only for sites that read it; never fails the handshake.
-  if site._ja4 then
+  if site._ja4 or require("edgeweir.defense").ja4(site.id) then
     local jok, jerr = pcall(ja4.client_hello)
     if not jok then ngx.log(ngx.WARN, "edgeweir: JA4 unavailable: ", jerr) end
   end

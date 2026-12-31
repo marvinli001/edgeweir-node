@@ -785,10 +785,20 @@ local function access()
       return deny(429, "ip-greylisted", "rate limited")
     end
   end
+  local defend
+  if ngx.shared.edgeweir_defense and not ctx.edgeweir_defense and not is_local and not acme and not ctx.guard_id and not exempt
+      and not store.trusted_proxy(site, var.remote_addr) and not ngx.is_subrequest
+      and not ngx.req.is_internal() and not _M.platform_allowed(site, var.remote_addr) then
+    ctx.edgeweir_defense = true
+    defend = require("edgeweir.defense").visit(site.id, host, original_path, ngx.req.get_method(), var.remote_addr, ngx.time())
+    local accept = var.http_accept or ""
+    defend = defend and accept:find("text/html", 1, true) and not (var.content_type or ""):find("application/grpc", 1, true)
+  end
   local under_attack = pctx and pctx.under_attack
-  if (site._guard or under_attack == true) and not exempt and not ext_allowed and not is_local and not acme then
+  if (defend or site._guard or under_attack == true) and not exempt and (defend or not ext_allowed) and not is_local and not acme then
     local cc_level = policy.cc_level(pctx, site._cc and cc_on and cc.level(site, original_path) or 0)
     local level, kind = challenge.required(site, cc_level, under_attack)
+    if defend and level < challenge.LEVELS.js then level, kind = challenge.LEVELS.js, "js" end
     local glevel, gkind = _M.greylist_level(grey, exempt, 0, nil)
     local pass = (level > 0 or glevel > 0) and challenge.pass_level(site) or 0
     -- Verified crawlers skip Under Attack and CC challenges (the site's

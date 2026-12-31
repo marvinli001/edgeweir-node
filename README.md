@@ -519,3 +519,9 @@ gh attestation verify edgeweir-node_<版本>_linux_amd64.tar.gz --repo marvinli0
 `origin-obs-v1` 需要配套的 agent 和 OBS Lua 模块。仅直连桶的节点为 GET、HEAD 添加 [OBS 原生 Header 签名](https://support.huaweicloud.com/api-obs/obs_04_0010.html)。使用 HTTPS 校验区域桶域名，不做匿名探测，不跟随重定向。节点状态目录须保密，`credentials.json` 的 OBS 凭据使用本机 `obs.key`（0600）加密。降级前移除 OBS 源站并确认配置已应用。
 
 百分号转义仅解码一次，加号按字面值处理。拒绝空路径段、点路径段和非法转义。按 UTF-8 字节重新编码发送。仅允许 `versionId` 和六项 `response-*` 响应覆盖参数，按键排序，拒绝重复键和空值，移除访客签名参数。同组有多个候选且包含 OBS 时绕过缓存。
+
+### 跨节点联防
+
+`defense-v1` 使用独立的 8 MiB 共享内存和有界上报队列。在入口访问策略和灰名单限速之后、缓存查询之前按 5 秒精确计数，缓存命中计一次。预热、本地监听、内部重定向、子请求、挑战资源、ACME 与上层转发不参与。每站每桶最多 4096 个键，超限标记溢出，空桶也上报。维度缺失独立计数。队列满或过期丢弃完整报告，控制台按缺报处理。
+
+`GetDefense` 的新代次全量替换本站挑战，匹配 GET/HEAD HTML 请求，保留更严格的挑战。单 IP 处置复用 `GetBans`。各动作按绝对时间失效，断联不续期。回退前暂停策略并等待同步或到期。

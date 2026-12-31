@@ -67,6 +67,7 @@ func (a *Agent) detectModules(ctx context.Context) {
 	}
 	if dir := a.cfg.Render.LuaDir; dir != "" {
 		features = append(features, StorageFeatures(dir)...)
+		features = append(features, DefenseFeatures(dir)...)
 		if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "puzzle.lua")); err == nil && len(source) > 0 {
 			features = append(features, configir.FeatureChallengeV4)
 		}

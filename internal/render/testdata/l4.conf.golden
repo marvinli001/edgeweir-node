@@ -56,6 +56,7 @@ http {
     lua_shared_dict edgeweir_bans 32m;
     lua_shared_dict edgeweir_challenge 8m;
     lua_shared_dict edgeweir_cc 32m;
+    lua_shared_dict edgeweir_defense 8m;
     lua_shared_dict edgeweir_tags 64m;
     lua_shared_dict edgeweir_purge_rate 1m;
     lua_shared_dict edgeweir_auth 8m;
@@ -70,7 +71,7 @@ http {
             ipv6 = true,
             -- Identifies this file; GET /v1/status reports it, so the agent
             -- can tell that a reload really loaded it.
-            conf_id = "ab4469b7467afdb0",
+            conf_id = "644397a74d1ddf54",
             -- Empty when the agent serves no GeoIP database (edgeweir.geoip).
             geoip_socket = "",
             -- The agent's socket for PURGE requests (edgeweir.purgemethod).
@@ -1758,7 +1759,7 @@ stream {
         require("edgeweir.l4").init({
             resolvers = {"127.0.0.11"},
             ipv6 = true,
-            conf_id = "ab4469b7467afdb0",
+            conf_id = "644397a74d1ddf54",
         })
     }
     init_worker_by_lua_block { require("edgeweir.l4").init_worker() }

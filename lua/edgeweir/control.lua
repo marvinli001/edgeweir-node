@@ -246,6 +246,18 @@ function _M.handle()
     return reply(200, res)
   end
 
+  if uri == "/v1/defense" and (method == "PUT" or method == "POST") then
+    local defense = require("edgeweir.defense")
+    local doc = cjson.decode(read_body() or "")
+    if type(doc) ~= "table" then return reply(400, { error = "invalid defense request" }) end
+    if method == "PUT" then
+      local ack = defense.replace(doc, ngx.time())
+      if not ack then return reply(409, { error = "snapshot not applied" }) end
+      return reply(200, ack)
+    end
+    return reply(200, defense.bucket(doc.site_id, doc.start) or {})
+  end
+
   if uri == "/v1/bans" then
     if method == "GET" then
       local args = ngx.req.get_uri_args(1)

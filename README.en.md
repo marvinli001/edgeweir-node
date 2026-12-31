@@ -521,3 +521,9 @@ With a custom Lua installation, pass the same `--lua-dir` to `enroll` and `run`.
 `origin-obs-v1` requires the agent and the installed OBS Lua module. Only the node connecting to the bucket signs GET and HEAD with [native OBS header authentication](https://support.huaweicloud.com/api-obs/obs_04_0010.html). It verifies the regional virtual host over HTTPS, skips anonymous probes and never follows redirects. Keep the private node state protected. OBS credentials in `credentials.json` are encrypted using `obs.key` (0600). Remove OBS origins and confirm activation before downgrading.
 
 The signer decodes percent escapes once, treats plus as a literal byte, rejects empty or dot segments and malformed escapes, then re-encodes UTF-8 bytes for the wire. Only `versionId` and the six OBS `response-*` overrides are signed, sorted by name. Repeated or empty values are rejected. Visitor signing parameters are removed. Multiple origins in the same OBS group bypass cache.
+
+### Cross-node defense
+
+`defense-v1` uses an independent 8 MiB shared dictionary and bounded report queue. Ingress counts once after access policy and greylist rate checks, before cache lookup. Cache hits count. Local listeners, prefetches, internal redirects, subrequests, challenges, ACME and upper-tier fetches are excluded. Each five-second site bucket holds up to 4096 distinct keys. Empty buckets, missing values and overflow are explicit. Dropped or expired reports reduce coverage.
+
+New `GetDefense` generations replace scoped challenges. Matching GET/HEAD HTML requests retain the stronger challenge. Single-address actions use `GetBans`. Absolute expiry applies offline. Pause and wait for synchronization or expiry before rolling back.

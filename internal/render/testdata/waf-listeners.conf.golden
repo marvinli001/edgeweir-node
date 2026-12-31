@@ -56,6 +56,7 @@ http {
     lua_shared_dict edgeweir_bans 32m;
     lua_shared_dict edgeweir_challenge 8m;
     lua_shared_dict edgeweir_cc 32m;
+    lua_shared_dict edgeweir_defense 8m;
     lua_shared_dict edgeweir_tags 64m;
     lua_shared_dict edgeweir_purge_rate 1m;
     lua_shared_dict edgeweir_auth 8m;
@@ -75,7 +76,7 @@ http {
             ipv6 = false,
             -- Identifies this file; GET /v1/status reports it, so the agent
             -- can tell that a reload really loaded it.
-            conf_id = "9657185e6d3c7e9f",
+            conf_id = "b336adc35a07d742",
             -- Empty when the agent serves no GeoIP database (edgeweir.geoip).
             geoip_socket = "",
             -- The agent's socket for PURGE requests (edgeweir.purgemethod).

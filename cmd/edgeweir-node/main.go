@@ -357,6 +357,7 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 	vcancel()
 	info := hostinfo.Collect(engineVersion)
 	info.SupportedFeatures = append(info.SupportedFeatures, agent.StorageFeatures(*luaDir)...)
+	info.SupportedFeatures = append(info.SupportedFeatures, agent.DefenseFeatures(*luaDir)...)
 	id, err := enroll.Run(ctx, enroll.Options{
 		Info:       info,
 		ServerURL:  *server,

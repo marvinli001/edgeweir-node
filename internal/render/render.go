@@ -587,6 +587,7 @@ func sharedDicts(p Params, sites []configir.Site) ([]sharedDict, error) {
 		configir.DictBans:       p.BanDictMB,
 		configir.DictChallenge:  p.ChallengeDictMB,
 		configir.DictCC:         p.CCDictMB,
+		configir.DictDefense:    8,
 		configir.DictTags:       p.TagDictMB,
 		configir.DictPurgeRate:  1,
 		configir.DictAuth:       8,

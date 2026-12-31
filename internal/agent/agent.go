@@ -685,6 +685,7 @@ func (a *Agent) run(parent context.Context) error {
 	spawn("bans", a.bansLoop)
 	spawn("autobans", a.autoBansLoop)
 	spawn("security", a.securityLoop)
+	spawn("defense", a.defenseLoop)
 	// Runs before the loops are waited for: the probe loop is not one of
 	// them (it follows the heartbeat answers).
 	defer a.stopProbing()
