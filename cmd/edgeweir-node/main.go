@@ -605,7 +605,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		crsDir        = fs.String("crs-dir", render.DefaultCRSDir, "OWASP CRS directory (crs-setup.conf and rules/); unicode.mapping is read from ../modsecurity/")
 		noExtensions  = fs.Bool("no-extensions", false, "turn node extensions off: do not announce extensions-v1, never download or load extension packages (the console cannot override it)")
 		extensionKeys = fs.String("extension-keys", "", "file of publisher keys (Ed25519 JWKs, one per line or a JSON array) extension packages must be signed with, on top of the console's trust store")
-		sidecarMode   = fs.String("sidecar-mode", "auto", "extension sidecars: auto (run them when the agent runs as root with --sidecar-user), user (the same, required) or off (never run one)")
+		sidecarMode   = fs.String("sidecar-mode", "auto", "extension sidecars: auto, user, isolated (require delegated cgroup v2 and a dedicated user, no child processes or output) or off")
 		sidecarUser   = fs.String("sidecar-user", "", "unprivileged user of its own that extension sidecars run as (needs the agent to run as root)")
 		sidecarDir    = fs.String("sidecar-dir", "", "directory of the sidecars' package copies, state and data (default: the state directory + \"-sidecar\")")
 		imageTimeout  = fs.Duration("image-timeout", imageconv.DefaultTimeout, "longest WebP / AVIF conversion (the child is killed and the original kept)")
@@ -619,6 +619,12 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 	lf.register(fs)
 	if ok, code := parse(fs, args); !ok {
 		return code
+	}
+	switch *sidecarMode {
+	case "auto", "user", "off", "isolated":
+	default:
+		fmt.Fprintln(stderr, "--sidecar-mode must be auto, user, isolated or off")
+		return 2
 	}
 	log, err := lf.logger(stderr)
 	if err != nil {

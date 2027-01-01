@@ -55,10 +55,14 @@ func jump(code uint16, k uint32, jt, jf uint8) unix.SockFilter {
 // ENOSYS (its flags are out of reach of a filter; libc falls back to
 // clone), clone with namespace flags EPERM; another architecture or the
 // x32 ABI kills the process.
-func filter() []unix.SockFilter {
+func filter(isolated bool) []unix.SockFilter {
 	arch := uint32(auditArchX8664)
 	if runtime.GOARCH == "arm64" {
 		arch = auditArchAArch64
+	}
+	cloneSkip := uint8(4)
+	if isolated {
+		cloneSkip += 2
 	}
 	p := []unix.SockFilter{
 		stmt(ldAbs, offArch),
@@ -69,11 +73,25 @@ func filter() []unix.SockFilter {
 		stmt(ret, retKillProcess),
 		jump(jeq, unix.SYS_CLONE3, 0, 1),
 		stmt(ret, retErrno|uint32(unix.ENOSYS)),
-		jump(jeq, unix.SYS_CLONE, 0, 4),
+		jump(jeq, unix.SYS_CLONE, 0, cloneSkip),
 		stmt(ldAbs, offArg0),
 		jump(jset, cloneNamespaces, 0, 1),
 		stmt(ret, retErrno|uint32(unix.EPERM)),
-		stmt(ret, retAllow),
+	}
+	if isolated {
+		p = append(p, jump(jset, unix.CLONE_THREAD, 1, 0), stmt(ret, retErrno|uint32(unix.EPERM)))
+	}
+	p = append(p, stmt(ret, retAllow))
+	if isolated {
+		// arm64 has no fork/vfork system calls.
+		if runtime.GOARCH == "amd64" {
+			for _, nr := range []uint32{57, 58} {
+				p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))
+			}
+		}
+		for _, nr := range []uint32{unix.SYS_SETSID, unix.SYS_SETPGID, unix.SYS_IO_URING_SETUP} {
+			p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))
+		}
 	}
 	for _, nr := range denied {
 		p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))

@@ -516,7 +516,9 @@ test("Lua API 2: secrets and sidecar verdicts", function()
   eq(ext.access_late(s, run_challenge, deny), true)
   eq(denied.status, 502)
   -- Ready: the request goes to the sidecar location with the headers.
-  ext.put_runtime({ secrets = { ["t-side"] = { current = ngx.encode_base64(key), previous = ngx.encode_base64("p") } }, sidecars = { ["t-side"] = true } })
+  ext.put_runtime({ sidecars = { ["t-side"] = "older-package" } })
+  eq(ext.sidecar_ready("t-side"), false)
+  ext.put_runtime({ secrets = { ["t-side"] = { current = ngx.encode_base64(key), previous = ngx.encode_base64("p") } }, sidecars = { ["t-side"] = SIDE.sha256 } })
   local entered
   local real = ext.sidecar_enter
   ext.sidecar_enter = function(_, v) entered = v; return "entered" end

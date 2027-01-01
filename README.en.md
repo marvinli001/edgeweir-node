@@ -108,18 +108,18 @@ After the install the console manages the node through the node channel only; SS
 | Decommission | The console's decommission task (`decommission-v1`): the node reports it, stops serving, deletes its identity, configuration and cache, and does not start again (also after a reboot) until it is enrolled anew; the packages stay |
 | Still needs SSH | Re-enrolling after the key is lost or the certificate expired while offline, changing local settings (`/etc/default/edgeweir-node`, the kernel-ban drop-in), removing the packages |
 
-edgeweir-openresty 1.31.1.1-6 retains the NGINX HTTP/2 fixes for CVE-2026-123007 and CVE-2026-123633 and the HTTP/3 fix for CVE-2026-121810, and includes libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6. Drain one node at a time, upgrade both matching system packages and restart the `edgeweir-node` service, or recreate the container with the corresponding image. Restore traffic after `edgeweir-node healthcheck`, WAF allow and block checks, cache checks and a site check over each enabled protocol succeed. Console self-updates cover only the agent and Lua. Run `edgeweir-node version --runtime-requirements` to inspect native package requirements. The [native upgrade guide](packaging/openresty/UPGRADING.md) describes behavior changes and rollback requirements.
+edgeweir-openresty 1.31.1.1-7 retains the NGINX HTTP/2 fixes for CVE-2026-123007 and CVE-2026-123633 and the HTTP/3 fix for CVE-2026-121810, and includes libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6. Drain one node at a time, upgrade both matching system packages and restart the `edgeweir-node` service, or recreate the container with the corresponding image. Restore traffic after `edgeweir-node healthcheck`, WAF allow and block checks, cache checks and a site check over each enabled protocol succeed. Console self-updates cover only the agent and Lua. Run `edgeweir-node version --runtime-requirements` to inspect native package requirements. The [native upgrade guide](packaging/openresty/UPGRADING.md) describes behavior changes and rollback requirements.
 
 ### deb / rpm
 
 Requirements: glibc 2.34 or later (RHEL / Rocky / AlmaLinux 9, Debian 12, Ubuntu 22.04 and newer), amd64 or arm64. The agent runs OpenResty as a child process; if OpenResty's own packages are installed, disable their service (`sudo systemctl disable --now openresty`).
 
-Artifacts: `edgeweir-node_<version>_<arch>.deb` (`amd64`, `arm64`), `edgeweir-node-<version>-1.<arch>.rpm` (`x86_64`, `aarch64`), `edgeweir-openresty_1.31.1.1-6_<arch>.deb` / `edgeweir-openresty-1.31.1.1-6.<arch>.rpm`, the `edgeweir-openresty-modsecurity` packages named alike, `checksums.txt*`. [Verify](#verify-release-artifacts) before installing.
+Artifacts: `edgeweir-node_<version>_<arch>.deb` (`amd64`, `arm64`), `edgeweir-node-<version>-1.<arch>.rpm` (`x86_64`, `aarch64`), `edgeweir-openresty_1.31.1.1-7_<arch>.deb` / `edgeweir-openresty-1.31.1.1-7.<arch>.rpm`, the `edgeweir-openresty-modsecurity` packages named alike, `checksums.txt*`. [Verify](#verify-release-artifacts) before installing.
 
 ```sh
-sudo apt install ./edgeweir-openresty_1.31.1.1-6_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-6_amd64.deb \
+sudo apt install ./edgeweir-openresty_1.31.1.1-7_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-7_amd64.deb \
   ./edgeweir-node_<version>_amd64.deb
-# or sudo dnf install ./edgeweir-openresty-1.31.1.1-6.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-6.x86_64.rpm \
+# or sudo dnf install ./edgeweir-openresty-1.31.1.1-7.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-7.x86_64.rpm \
 #      ./edgeweir-node-<version>-1.x86_64.rpm
 sudo install -m 0600 /dev/stdin /root/edgeweir-token <<< '<token>'
 sudo edgeweir-node enroll --server https://console.example.com:8443 --token-file /root/edgeweir-token --ca-sha256 <sha256>
@@ -367,8 +367,8 @@ When effective memory (the smaller of physical RAM and cgroup v2 memory limits, 
 | `--image-workers` | min(4, max(1, CPUs / 2)) | Concurrent WebP / AVIF conversions, each a child process on one CPU; 0 turns conversion off (the node does not announce `image-convert-v1` and cannot serve sites that convert) |
 | `--no-extensions` | off | Turns node extensions off: the node announces none of `extensions-v1`, `extensions-v2`, `extensions-node-v1` and never downloads or loads extension packages; the console cannot override it |
 | `--extension-keys` | none | File of publisher keys (Ed25519 JWKs, one per line or a JSON array): extension packages must also be signed with one of them, on top of the console's trust store |
-| `--sidecar-mode` | `auto` | Extension sidecars: `auto` runs them when the agent runs as root with `--sidecar-user`, `user` requires that, `off` never runs one |
-| `--sidecar-user` | none | Unprivileged user of its own that extension sidecars run as (the agent must run as root) |
+| `--sidecar-mode` | `auto` | `auto` and `user` require a separate user and permission to switch identities. `isolated` also enforces resource and process limits. `off` disables sidecars. |
+| `--sidecar-user` | none | Dedicated unprivileged user. The agent needs root or CAP_SETUID, CAP_SETGID, CAP_KILL and membership in the sidecar group. |
 | `--sidecar-dir` | state directory + `-sidecar` | The sidecars' package copies, state and data |
 | `--image-memory-mb` | `1024` | Memory the running conversions may use together, in MiB; each conversion's need is estimated from its pixels, larger images keep their original |
 | `--image-timeout` | `8s` | Longest conversion: the child is killed and the original kept |
@@ -421,6 +421,20 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 ```
 
 Conventions and proto generation: [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese).
+
+## Native extension sidecars
+
+Only install native code signed by trusted publishers. Pin keys with `--extension-keys` and check the Linux architecture, dynamic loader and libraries on each node. Online activation rejects a missing native binary or an invalid ELF entry point. The extension kill switch, listener restrictions and `--no-extensions` still apply.
+
+Use `--sidecar-mode isolated --sidecar-user edgeweir-sidecar` with a dedicated user and group and one active native sidecar per node. Keep the agent and nginx on separate credentials from the sidecar. Deny traversal of the node state directory. Place writable sidecar state on a filesystem with a quota. The systemd service needs cgroup v2, `Delegate=yes`, `DelegateSubgroup=agent` and a writable delegated subtree with CPU, memory, swap and PID limits. The default service lacks these privileges and the default image cannot switch users. Avoid privileged containers or writable access to the host cgroup tree. Without delegation the isolated sidecar will not start.
+
+Isolated mode limits memory, tasks and CPU (one logical CPU by default), disables swap and child processes, allows threads and discards stdout and stderr. Check the healthy process report for `details.sidecar.isolated=true`. This field alone cannot establish network, filesystem or tenant isolation. Enforce egress policies and an application sandbox separately. Supply keys on a dedicated read-only memory mount with directories 0500 and files 0400 owned by the sidecar user. Store only ciphertext in site data. Keep keys out of arguments, manifests, state, logs and backups.
+
+When `/status` advertises `receipts: 1` and the current index revision, the agent reads 64 sites per page and validates revision, membership, order and digests. `details.sidecar.receipts` maps lowercase site UUIDs to SHA-256 digests, excluding failures and missing digests. Incomplete pages, more than 512 sites, details above 64 KiB or legacy fields above 4 KiB cannot confirm activation. The legacy summary stays in `status`. Read files using `data[].path` from `index.json`. The agent switches the index after all files are ready.
+
+Reserve internal status 599 for a decline without side effects. With an open policy, only GET and HEAD can continue after a 599. A failed connection with no bytes sent can resume normal handling. The node does not replay a request after a write followed by a disconnect, a committed stream or an ordinary 5xx. A closed policy denies fallback.
+
+Drain traffic before upgrades and recovery. Protect offline backups of the node identity, last known good configuration, trust store, packages, index and sidecar state. Preserve revocations and remount only valid keys from the key service. Update matching native packages first, then replace the agent and Lua together. Before a downgrade, restore a configuration readable by the old sidecar and check revisions, receipts and live responses on every target. Keep traffic drained if receipts are missing or the old runtime cannot enforce cache restrictions. Never restore revoked keys. Run `test/e2e/sidecar-resume.sh` to check origin counts and `test/e2e/sidecar-isolation.sh` in an isolated delegated service to check host restrictions.
 
 ## Verify release artifacts
 
@@ -478,3 +492,7 @@ Documents other than the READMEs are in Chinese.
 Bundled GeoIP data: [IPinfo Lite](https://ipinfo.io/lite), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). IP address data is powered by [IPinfo](https://ipinfo.io).
 
 `network-counters-v1` reports the non-loopback interfaces' raw Linux RX/TX uint64 byte counters with a boot ID and sample time. Read failures omit counters rather than reporting zero. The controller can use this for persistent operational node limits without a commercial license; select uplink interfaces explicitly to avoid counting bridged or tunnel traffic twice.
+
+### Local cache reads
+
+extensions-cache-only-v1 requires the request-level cache patch in edgeweir-openresty 1.31.1.1-7. The agent probes the runtime at startup. Upgrade the runtime and all target nodes and check their capability and protection receipts before activation. Keep rejection records after disable and keep old clients off incompatible nodes. Run `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` to verify fresh, cold and expired entries.

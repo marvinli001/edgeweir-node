@@ -108,18 +108,18 @@ EDGEWEIR_RESULT {"v":1,"step":"enroll","status":"enrolled","exit":0,"retry":fals
 | 下线 | 控制台的下线任务（`decommission-v1`）：节点回报后停止服务，删除身份、配置与缓存，此后（重启后也是）不再启动，直到重新注册；软件包保留 |
 | 仍需 SSH | 密钥丢失或证书在离线期间过期后的重新注册、修改本机参数（`/etc/default/edgeweir-node`、内核封禁的 drop-in）、卸载软件包 |
 
-edgeweir-openresty 1.31.1.1-6 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
+edgeweir-openresty 1.31.1.1-7 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
 
 ### deb / rpm
 
 系统要求：glibc 2.34 及以上（RHEL / Rocky / AlmaLinux 9、Debian 12、Ubuntu 22.04 及更新版本），amd64 或 arm64。OpenResty 由 agent 以子进程运行；若装有 OpenResty 官方包，停用其服务（`sudo systemctl disable --now openresty`）。
 
-发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-6_<架构>.deb` / `edgeweir-openresty-1.31.1.1-6.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
+发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-7_<架构>.deb` / `edgeweir-openresty-1.31.1.1-7.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
 
 ```sh
-sudo apt install ./edgeweir-openresty_1.31.1.1-6_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-6_amd64.deb \
+sudo apt install ./edgeweir-openresty_1.31.1.1-7_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-7_amd64.deb \
   ./edgeweir-node_<版本>_amd64.deb
-# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-6.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-6.x86_64.rpm \
+# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-7.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-7.x86_64.rpm \
 #      ./edgeweir-node-<版本>-1.x86_64.rpm
 sudo install -m 0600 /dev/stdin /root/edgeweir-token <<< '<token>'
 sudo edgeweir-node enroll --server https://console.example.com:8443 --token-file /root/edgeweir-token --ca-sha256 <sha256>
@@ -367,8 +367,8 @@ edgeweir-node version
 | `--image-workers` | min(4, max(1, CPU 数 / 2)) | 同时进行的 WebP / AVIF 转换数，每个转换是一个只用一个 CPU 的子进程；0 关闭转换（节点不上报 `image-convert-v1`，开启转换的网站不能由它服务） |
 | `--no-extensions` | 关 | 关闭节点扩展：不上报 `extensions-v1`、`extensions-v2`、`extensions-node-v1`，从不下载或加载扩展包；控制台无法覆盖 |
 | `--extension-keys` | 无 | 发布者公钥文件（Ed25519 JWK，每行一个或 JSON 数组）：扩展包除了控制台的信任库，还必须由其中之一签名 |
-| `--sidecar-mode` | `auto` | 扩展边车：`auto` 在 agent 以 root 运行且指定 `--sidecar-user` 时运行，`user` 要求如此，`off` 从不运行 |
-| `--sidecar-user` | 无 | 边车运行所用的独立非特权用户（agent 须以 root 运行） |
+| `--sidecar-mode` | `auto` | `auto` 和 `user` 需要独立用户及切换权限，`isolated` 还强制独占身份、资源限制和进程约束，`off` 禁止启动 |
+| `--sidecar-user` | 无 | 独立非特权用户。agent 需 root 或 CAP_SETUID、CAP_SETGID、CAP_KILL 及该用户的组成员资格 |
 | `--sidecar-dir` | 状态目录 + `-sidecar` | 边车的扩展包副本、状态与数据 |
 | `--image-memory-mb` | `1024` | 正在进行的转换合计可用的内存（MiB）；按像素估算每次转换的需要，超过时返回原图 |
 | `--image-timeout` | `8s` | 单次转换的最长时间，超时杀掉子进程并返回原图 |
@@ -421,6 +421,20 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 ```
 
 开发规范与 proto 生成流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 原生扩展边车
+
+只安装受信发布者签名的原生代码。先用 `--extension-keys` 固定公钥，核对每台节点的 Linux 架构、动态加载器和依赖库。在线启用时缺少本机 ELF 或可执行入口不匹配会拒绝切换。监听器、扩展总开关和 `--no-extensions` 不因边车模式改变。
+
+严格模式采用 `--sidecar-mode isolated --sidecar-user edgeweir-sidecar`。节点须独占该用户和组，只允许一个活动原生边车。让 agent 和 nginx 使用不同于边车的身份，节点状态目录不允许边车穿越。为可写状态单独分配有容量上限的文件系统。systemd 服务需要 cgroup v2、`Delegate=yes`、`DelegateSubgroup=agent` 和可写的委托子树，包含 cpu、memory、swap 和 pids 控制。默认服务的权限不足，默认镜像也未授予切换身份的能力。不要为此启用特权容器或开放整棵宿主 cgroup。缺少委托时严格模式拒绝启动。
+
+严格模式限制内存、任务数和 CPU（未指定时为一个逻辑核），禁用交换、子进程及标准输出和错误日志，保留线程。用健康回报中的 `details.sidecar.isolated=true` 核实进程。这个字段不保证网络隔离、文件系统隔离或应用内部的租户隔离。另行配置出站策略和应用沙箱。使用专属只读内存挂载提供密钥，目录 0500、文件 0400，属主为边车用户。仅把密文作为站点数据，禁止把密钥放进参数、清单、状态、日志或备份。
+
+边车在 `/status` 返回 `receipts: 1` 和当前索引修订时，agent 每页读取 64 站，核对修订、站点集合、顺序和摘要。通过的站点见 `details.sidecar.receipts`，键为小写 UUID，值为 SHA-256。失败或无摘要的站点不计入。超过 512 站、总详情超过 64 KiB、旧字段超过 4 KiB 或分页不完整时，不能确认已生效。旧版摘要保留在 `status`。边车须始终按 `index.json` 中的 `data[].path` 取文件，等全部数据就绪才切换索引。
+
+仅在确认没有副作用时才可返回内部 599。开放策略下，仅 GET 和 HEAD 可在收到 599 后继续。连接失败且没有发送字节时可以走常规路径。写入后的连接中断、已提交的流和普通 5xx 均不自动重放。关闭策略拒绝放行。
+
+升级和恢复时，先摘流并备份节点身份、最后可用配置、信任库、扩展包、边车索引和状态，离线保护备份。恢复时保留撤销记录，从密钥服务重新挂载仍有效的密钥。先更新配套原生包，再成对替换 agent 和 Lua。降级前先切回旧边车可读取的配置，逐站核对所有目标节点的修订、回执和真实响应。缺回执或旧版无法执行只读约束时保持摘流。不要恢复已撤销密钥。用 `test/e2e/sidecar-resume.sh` 验证回源次数，在隔离的委托服务内用 `test/e2e/sidecar-isolation.sh` 核对宿主限制。
 
 ## 验证发布物
 
@@ -476,3 +490,7 @@ gh attestation verify edgeweir-node_<版本>_linux_amd64.tar.gz --repo marvinli0
 内置 GeoIP 数据：[IPinfo Lite](https://ipinfo.io/lite)，[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。IP address data is powered by [IPinfo](https://ipinfo.io).
 
 `network-counters-v1` 上报非回环网卡的原始 Linux RX/TX uint64 字节计数、启动标识与采样时间；读取失败时不返回计数，不会伪报为零。控制台可据此持久化节点流量限额，不依赖商业授权；限制上联流量时应明确选择网卡，避免重复统计桥接与隧道流量。
+
+### 本机只读缓存
+
+`extensions-cache-only-v1` 依赖带请求级只读补丁的 edgeweir-openresty 1.31.1.1-7。Agent 启动时探测符号。先升级运行时和全部目标节点，核对控制台的节点能力与保护回执，再下发启用配置。停用扩展后保留匹配请求的拒绝约束，不要让不支持约束的节点接收旧页面流量。使用 `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` 验证新鲜命中、冷缓存和过期后台路径。

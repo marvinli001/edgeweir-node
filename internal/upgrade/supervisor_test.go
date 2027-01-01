@@ -512,6 +512,12 @@ func TestRemoteEngine(t *testing.T) {
 	remote := NewRemoteEngine(Socket(opts.Trust.StateDir), nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The first pid can appear before the supervisor consumes Started.
+	// A notification for that start must not satisfy the restart assertion.
+	wait(t, func() bool {
+		running, starts, err := client.EngineStatus(ctx)
+		return err == nil && running && starts == 1
+	})
 	go func() { _ = remote.Run(ctx) }()
 	if err := remote.Test(ctx, filepath.Join(opts.Trust.StateDir, "nginx.conf")); err != nil {
 		t.Fatal(err)

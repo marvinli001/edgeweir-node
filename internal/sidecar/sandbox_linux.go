@@ -19,6 +19,11 @@ func Supported() bool { return runtime.GOARCH == "amd64" || runtime.GOARCH == "a
 
 func execSandboxed(s *Spec) error {
 	runtime.LockOSThread()
+	parent := os.Getppid()
+	isolated := s.IdentityDir != ""
+	if isolated && s.Cgroup == "" {
+		return fmt.Errorf("isolated sidecars require cgroup v2")
+	}
 	if s.UID <= 0 || s.GID <= 0 {
 		return fmt.Errorf("refusing to run as uid %d gid %d", s.UID, s.GID)
 	}
@@ -72,16 +77,28 @@ func execSandboxed(s *Spec) error {
 	if os.Geteuid() == 0 || os.Getegid() == 0 {
 		return fmt.Errorf("still privileged after the switch")
 	}
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var empty [2]unix.CapUserData
+	if err := unix.Capset(&hdr, &empty[0]); err != nil {
+		return fmt.Errorf("clear capabilities: %w", err)
+	}
+	// Credential changes clear the death signal set by the parent.
+	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil || os.Getppid() != parent {
+		return fmt.Errorf("cannot tie sidecar lifetime to agent")
+	}
+	if isolated && unix.Access(s.IdentityDir, unix.X_OK) != unix.EACCES {
+		return fmt.Errorf("cannot verify node state isolation")
+	}
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("no_new_privs: %w", err)
 	}
-	prog := filter()
+	prog := filter(isolated)
 	fprog := unix.SockFprog{Len: uint16(len(prog)), Filter: &prog[0]}
 	if err := unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&fprog)), 0, 0); err != nil {
 		return fmt.Errorf("seccomp: %w", err)
 	}
 	// Sockets and files are guarded by their directories (the sidecar's
 	// socket directory is nginx's and the sidecar group's only).
-	unix.Umask(0)
+	unix.Umask(0o007)
 	return syscall.Exec(s.Binary, append([]string{s.Binary}, s.Args...), s.Env)
 }

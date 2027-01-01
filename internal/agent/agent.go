@@ -51,6 +51,8 @@ type Engine interface {
 	Version(ctx context.Context) (string, error)
 	// Test validates a configuration file without applying it.
 	Test(ctx context.Context, conf string) error
+	// ProbeLua runs a listener-free, locally generated init_by_lua probe.
+	ProbeLua(ctx context.Context, conf string) error
 	// Reload applies the installed configuration file (starting the
 	// engine if it is managed and not running).
 	Reload(ctx context.Context) error

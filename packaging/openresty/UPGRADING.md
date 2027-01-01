@@ -1,6 +1,6 @@
 # ModSecurity 安全升级
 
-本次配套包修订为 `edgeweir-openresty` 与 `edgeweir-openresty-modsecurity` 的 `1.31.1.1-6`。两个包必须配套安装，nfpm 依赖继续要求版本及修订完全一致。容器与 deb/rpm 共用源码锁、补丁和构建步骤。
+本次配套包修订为 `edgeweir-openresty` 与 `edgeweir-openresty-modsecurity` 的 `1.31.1.1-7`。两个包必须配套安装，nfpm 依赖继续要求版本及修订完全一致。容器与 deb/rpm 共用源码锁、补丁和构建步骤。
 
 ## 官方来源与构建
 
@@ -74,6 +74,11 @@ Node 的 `modsecurity.conf.tmpl` 已明确配置响应体检查关闭。`@edgewe
 
 先在隔离环境构建和安装两个新配套包，验证 `nginx -V`、包内组件清单、真实放行／阻断、规则 ID、TLS、缓存及分层路径，再在单个测试节点运行低流量和重载回归。十二小时低流量长测按用户要求取消，未运行，耐久性结论不覆盖该时长。完整验收和生产灰度需单独记录，不能用源码核验代替。
 
-只更新 agent 不会替换系统中的 OpenResty、动态模块或私有 libmodsecurity，也不会取得本次原生安全修复。系统包更新必须安装两个 `1.31.1.1-6` 配套包并确认新进程实际加载它们。容器需要使用重新构建的完整镜像。`edgeweir-node version --runtime-requirements` 和启动日志会报告最低配套包及组件要求。
+只更新 agent 不会替换系统中的 OpenResty、动态模块或私有 libmodsecurity，也不会取得本次原生安全修复。系统包更新必须安装两个 `1.31.1.1-7` 配套包并确认新进程实际加载它们。容器需要使用重新构建的完整镜像。`edgeweir-node version --runtime-requirements` 和启动日志会报告最低配套包及组件要求。
 
 保留上一个已验收的完整 agent、Lua、OpenResty 及模块组合和 LKG。回滚时整体恢复配套原生包或镜像，通过预检后切换，不混用新旧动态模块与库。回滚到旧原生版本会重新暴露官方已修复的安全问题。本次没有证据把 JP1 故障归因于某个请求或某一安全漏洞。
+
+
+### 本机只读约束
+
+修订 7 增加 nginx-cache-only.patch。ngx_http_ffi_cache_only 在主请求上单向锁定，文件缓存打开不争填充锁，过期时不获取更新权，上游模块在后台更新及建立连接前拒绝非新鲜命中。先逐台摘流升级原生运行时与 Agent，再核对 extensions-cache-only-v1。不可仅替换 Lua。站点保留保护记录时，降级前必须将不支持该能力的节点移出全部入口，不能只等规则过期。

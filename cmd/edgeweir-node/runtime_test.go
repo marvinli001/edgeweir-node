@@ -35,7 +35,9 @@ func TestRuntimeRequirements(t *testing.T) {
 		}
 	}
 	native, err := os.ReadFile("../../packaging/openresty/nfpm/edgeweir-openresty.yaml")
-	if err != nil || !strings.Contains(string(native), "release: 6\n") {
+	version, release, ok := strings.Cut(result.OpenRestyPackage, "-")
+	if err != nil || !ok || !strings.Contains(string(lock), "openresty "+version+" ") ||
+		!strings.Contains(string(native), "release: "+release+"\n") {
 		t.Fatalf("native package minimum differs from build release: %v", err)
 	}
 }

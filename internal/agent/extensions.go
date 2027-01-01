@@ -1,12 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"debug/elf"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -31,9 +34,8 @@ type ExtensionsConfig struct {
 	// line, or a JSON array) this node accepts on top of the console's
 	// trust store; empty: whatever key the console delivers.
 	KeysFile string
-	// SidecarMode (--sidecar-mode) is auto, user or off: user runs
-	// sidecars as SidecarUser (the agent must run as root), auto does so
-	// when it can; off never runs one.
+	// SidecarMode (--sidecar-mode) is auto, user, isolated or off.
+	// Isolated requires delegated cgroups and forbids child processes.
 	SidecarMode string
 	// SidecarUser (--sidecar-user) is the user sidecars run as.
 	SidecarUser string
@@ -91,14 +93,15 @@ type errTransient struct{ error }
 // is fetched by digest (GetExtensionPackage), checked against size, digest,
 // signature and key, unpacked and its manifest checked again; Dir is set
 // for those that pass. A package that fails is reported and left out; the
-// rest of the configuration applies. Only a console that cannot be reached
-// fails an online apply (retried with the next sync). Offline LKG restore
+// rest of the configuration applies. Unavailable downloads and unsafe
+// native transitions fail an online apply. Offline LKG restore
 // leaves a missing package failed without dropping the sites' settings.
 func (a *Agent) ensureExtensions(ctx context.Context, plan *configir.Plan) error {
 	if len(plan.Extensions) == 0 {
 		return nil
 	}
 	local, keysErr := a.localExtensionKeys()
+	activeSidecar := false
 	for i := range plan.Extensions {
 		e := &plan.Extensions[i]
 		if a.cfg.Extensions.Disabled {
@@ -109,7 +112,7 @@ func (a *Agent) ensureExtensions(ctx context.Context, plan *configir.Plan) error
 			e.State, e.Message = "failed", "cannot read --extension-keys: "+keysErr.Error()
 			continue
 		}
-		dir, err := a.extensionTree(ctx, e, local)
+		dir, err := a.extensionTree(ctx, e, local, e.Enabled && !plan.ExtensionsDisabled && a.channel != nil)
 		var transient errTransient
 		switch {
 		case errors.As(err, &transient) && a.channel != nil:
@@ -124,6 +127,12 @@ func (a *Agent) ensureExtensions(ctx context.Context, plan *configir.Plan) error
 			e.Dir, e.State = dir, "loaded"
 			// nginx.conf names the sidecar's origin socket in its directory.
 			if e.Sidecar != nil {
+				if runnable(plan, *e) {
+					if activeSidecar && a.cfg.Extensions.SidecarMode == "isolated" {
+						return errors.New("isolated mode requires a single native sidecar per node")
+					}
+					activeSidecar = true
+				}
 				if err := a.prepareSidecarSockets(e.ID); err != nil {
 					e.Dir, e.State, e.Message = "", "failed", "sidecar socket directory: "+err.Error()
 				}
@@ -133,7 +142,7 @@ func (a *Agent) ensureExtensions(ctx context.Context, plan *configir.Plan) error
 	return nil
 }
 
-func (a *Agent) extensionTree(ctx context.Context, e *configir.Extension, localKeys []string) (string, error) {
+func (a *Agent) extensionTree(ctx context.Context, e *configir.Extension, localKeys []string, requireNative bool) (string, error) {
 	root := a.extensionsDir()
 	dir := filepath.Join(root, e.SHA256)
 	archivePath := dir + ".ewx"
@@ -199,6 +208,16 @@ func (a *Agent) extensionTree(ctx context.Context, e *configir.Extension, localK
 			Binary: s.Binary, Args: s.Args, Env: s.Env, MemoryMB: s.MemoryMB, TasksMax: s.TasksMax, CPUPercent: s.CPUPercent,
 			HealthPath: s.HealthPath, ConnectTimeoutMS: s.ConnectTimeoutMS, TimeoutS: s.TimeoutS, MaxBody: *s.MaxBody,
 		}
+		if requireNative {
+			path := extension.SidecarBinary(pkg.Manifest, runtime.GOARCH)
+			i := slices.IndexFunc(pkg.Files, func(f extension.File) bool { return f.Path == path })
+			if i < 0 {
+				return "", errTransient{fmt.Errorf("extension %s: no sidecar for linux-%s", e.ID, runtime.GOARCH)}
+			}
+			if err := checkSidecarELF(pkg.Files[i].Data, runtime.GOARCH); err != nil {
+				return "", errTransient{err}
+			}
+		}
 	}
 	if err := fsutil.WriteFileAtomic(archivePath, archive, 0o600); err != nil {
 		return "", err
@@ -210,6 +229,24 @@ func (a *Agent) extensionTree(ctx context.Context, e *configir.Extension, localK
 		return "", fmt.Errorf("unpack: %w", err)
 	}
 	return dir, nil
+}
+
+func checkSidecarELF(data []byte, arch string) error {
+	file, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return fmt.Errorf("sidecar ELF: %w", err)
+	}
+	machine := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if machine != 0 && file.Machine == machine && file.Class == elf.ELFCLASS64 && file.Data == elf.ELFDATA2LSB &&
+		(file.Type == elf.ET_EXEC || file.Type == elf.ET_DYN) && file.Entry != 0 {
+		for _, p := range file.Progs {
+			if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && file.Entry >= p.Vaddr && file.Entry-p.Vaddr < p.Filesz &&
+				p.Off <= uint64(len(data)) && p.Filesz <= uint64(len(data))-p.Off {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("sidecar is not an executable for linux-%s", arch)
 }
 
 // chunkFetch returns a part of a package or data item from offset and its
@@ -360,11 +397,11 @@ func (a *Agent) pushExtensionNodeStatus(ctx context.Context, m *nodev1.NodeMetri
 }
 
 // extensionReport is the state of each extension of the applied plan.
-func (a *Agent) extensionReport(ctx context.Context) []*nodev1.ExtensionStatus {
+func (a *Agent) extensionReport(ctx context.Context, revision uint64) []*nodev1.ExtensionStatus {
 	a.mu.Lock()
 	plan := a.plan
 	a.mu.Unlock()
-	if plan == nil || len(plan.Extensions) == 0 {
+	if plan == nil || plan.Revision != revision || len(plan.Extensions) == 0 {
 		return nil
 	}
 	var runtime map[string]dataplane.ExtensionRuntime
@@ -373,7 +410,7 @@ func (a *Agent) extensionReport(ctx context.Context) []*nodev1.ExtensionStatus {
 	}
 	out := make([]*nodev1.ExtensionStatus, 0, len(plan.Extensions))
 	for _, e := range plan.Extensions {
-		s := &nodev1.ExtensionStatus{Id: e.ID, Version: e.Version, Sha256: e.SHA256, State: e.State, Message: e.Message, DetailsJson: a.sidecarDetails(e.ID)}
+		s := &nodev1.ExtensionStatus{Id: e.ID, Version: e.Version, Sha256: e.SHA256, State: e.State, Message: e.Message}
 		if r, ok := runtime[e.ID]; ok && r.SHA256 == e.SHA256 {
 			s.Faults, s.Trips = r.Faults, r.Trips
 			if r.Error != "" {
@@ -388,6 +425,9 @@ func (a *Agent) extensionReport(ctx context.Context) []*nodev1.ExtensionStatus {
 		}
 		if len(s.Message) > 500 {
 			s.Message = s.Message[:500]
+		}
+		if e.Sidecar != nil {
+			s.DetailsJson = a.sidecarDetails(plan, e, s.State == "loaded")
 		}
 		if e.Scope == extension.ScopeNode && len(e.Listeners) > 0 {
 			listeners := map[string]any{}

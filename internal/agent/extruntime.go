@@ -61,6 +61,7 @@ type sidecarProc struct {
 	since    time.Time
 	ready    bool
 	status   json.RawMessage
+	receipts *sidecarReceipts
 	pid      int
 }
 
@@ -132,19 +133,19 @@ func (a *Agent) syncExtensionRuntime(ctx context.Context, plan *configir.Plan) {
 // syncSecrets fetches the secrets whose version changed.
 func (a *Agent) syncSecrets(ctx context.Context, plan *configir.Plan) {
 	var want []string
-	keep := map[string]bool{}
+	keep := map[string]uint32{}
 	a.ext.mu.Lock()
 	for _, e := range plan.Extensions {
-		if e.SecretVersion == 0 || e.Dir == "" {
+		if e.SecretVersion == 0 || !runnable(plan, e) {
 			continue
 		}
-		keep[e.ID] = true
+		keep[e.ID] = e.SecretVersion
 		if s := a.ext.secrets[e.ID]; s == nil || s.GetVersion() != e.SecretVersion {
 			want = append(want, e.ID)
 		}
 	}
-	for id := range a.ext.secrets {
-		if !keep[id] {
+	for id, s := range a.ext.secrets {
+		if keep[id] != s.GetVersion() {
 			delete(a.ext.secrets, id)
 		}
 	}
@@ -162,7 +163,7 @@ func (a *Agent) syncSecrets(ctx context.Context, plan *configir.Plan) {
 	a.ext.mu.Lock()
 	defer a.ext.mu.Unlock()
 	for _, s := range res.Msg.GetSecrets() {
-		if keep[s.GetId()] && len(s.GetCurrent()) == 32 {
+		if keep[s.GetId()] != 0 && keep[s.GetId()] == s.GetVersion() && len(s.GetCurrent()) == 32 {
 			a.ext.secrets[s.GetId()] = s
 		}
 	}
@@ -179,15 +180,17 @@ func (a *Agent) pushExtensionRuntime(ctx context.Context) {
 	}
 	doc := struct {
 		Secrets  map[string]secret `json:"secrets"`
-		Sidecars map[string]bool   `json:"sidecars"`
-	}{Secrets: map[string]secret{}, Sidecars: map[string]bool{}}
+		Sidecars map[string]string `json:"sidecars"`
+	}{Secrets: map[string]secret{}, Sidecars: map[string]string{}}
 	a.ext.mu.Lock()
 	for id, s := range a.ext.secrets {
 		doc.Secrets[id] = secret{Current: base64.StdEncoding.EncodeToString(s.GetCurrent()), Previous: base64.StdEncoding.EncodeToString(s.GetPrevious()), Version: s.GetVersion()}
 	}
 	for id, p := range a.ext.sidecars {
 		p.mu.Lock()
-		doc.Sidecars[id] = p.ready
+		if p.ready {
+			doc.Sidecars[id] = p.sha
+		}
 		p.mu.Unlock()
 	}
 	raw, _ := json.Marshal(doc)
@@ -244,7 +247,7 @@ func (a *Agent) sidecarIDs() (uid, gid int, why string) {
 	if err != nil {
 		return 0, 0, err.Error()
 	}
-	if uid == 0 || gid == 0 || uid == os.Geteuid() {
+	if uid == 0 || gid == 0 || uid == os.Geteuid() || uid == a.nginxUID() || gid == os.Getegid() {
 		return 0, 0, "--sidecar-user must be an unprivileged user of its own"
 	}
 	return uid, gid, ""
@@ -343,11 +346,21 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 	if why != "" {
 		return nil
 	}
+	return a.writeSidecarIndex(ctx, plan, e, dataDir, gid)
+}
+
+func (a *Agent) writeSidecarIndex(ctx context.Context, plan *configir.Plan, e configir.Extension, dataDir string, gid int) error {
 	if err := mkdirOwned(dataDir, 0o750, gid); err != nil {
 		return err
 	}
 	idx := sidecarIndex{Revision: plan.Revision, Config: e.Config, Sites: map[string]sidecarIndexSite{}}
 	keep := map[string]bool{"index.json": true}
+	var staged []string
+	defer func() {
+		for _, path := range staged {
+			_ = os.Remove(path)
+		}
+	}()
 	for _, s := range plan.Sites {
 		i := slices.IndexFunc(s.Extensions, func(x configir.SiteExtension) bool { return x.ID == e.ID })
 		if i < 0 {
@@ -366,19 +379,21 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 		if err := mkdirOwned(siteDir, 0o750, gid); err != nil {
 			return err
 		}
-		names := map[string]bool{}
 		for _, d := range x.Data {
-			path := filepath.Join(siteDir, d.Name)
+			// Do not overwrite a file the last committed index still names.
+			path := filepath.Join(siteDir, "."+d.SHA256+"-"+d.Name)
+			if !fsutil.Exists(path) {
+				staged = append(staged, path)
+				// Migrate a legacy, name-only file even on an offline restart.
+				_ = os.Link(filepath.Join(siteDir, d.Name), path)
+			}
 			if err := a.ensureDataItem(ctx, e.ID, s.ID, d, path, gid); err != nil {
 				return fmt.Errorf("site %s, %s: %w", s.ID, d.Name, err)
 			}
-			names[d.Name] = true
 			site.Data = append(site.Data, sidecarIndexItem{Name: d.Name, SHA256: d.SHA256, Size: d.Size, Path: path})
 		}
-		removeExcept(siteDir, names)
 		idx.Sites[s.ID] = site
 	}
-	removeExcept(dataDir, keep)
 	raw, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return err
@@ -388,21 +403,35 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 	a.ext.mu.Lock()
 	same := a.ext.indexes[e.ID] == digest
 	a.ext.mu.Unlock()
-	if same {
+	if same && fsutil.Exists(filepath.Join(dataDir, "index.json")) {
+		staged = nil
 		return nil
 	}
-	path := filepath.Join(dataDir, "index.json")
+	path := filepath.Join(dataDir, ".index.next")
+	defer os.Remove(path)
 	if err := fsutil.WriteFileAtomic(path, raw, 0o640); err != nil {
 		return err
 	}
 	if err := os.Chown(path, -1, gid); err != nil {
 		return err
 	}
+	staged = nil // Rename can fail on the directory fsync after publication.
+	if err := fsutil.Rename(path, filepath.Join(dataDir, "index.json")); err != nil {
+		return err
+	}
+	for id, site := range idx.Sites {
+		names := map[string]bool{}
+		for _, d := range site.Data {
+			names[filepath.Base(d.Path)] = true
+		}
+		removeExcept(filepath.Join(dataDir, id), names)
+	}
+	removeExcept(dataDir, keep)
 	a.ext.mu.Lock()
 	a.ext.indexes[e.ID] = digest
 	p := a.ext.sidecars[e.ID]
 	a.ext.mu.Unlock()
-	if p != nil {
+	if p != nil && p.sha == e.SHA256 {
 		p.mu.Lock()
 		pid := p.pid
 		p.mu.Unlock()
@@ -559,6 +588,7 @@ func (a *Agent) superviseSidecar(ctx context.Context, p *sidecarProc, e configir
 		}
 		p.set(func(p *sidecarProc) {
 			p.state, p.ready, p.pid, p.lastExit, p.since = "crashed", false, 0, msg, time.Now()
+			p.status, p.receipts = nil, nil
 			p.restarts++
 		})
 		a.wakeExtensions()
@@ -638,6 +668,16 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 		Cgroup:      a.sidecarCgroup(e),
 		MemoryBytes: uint64(s.MemoryMB) << 20, Tasks: uint64(s.TasksMax),
 	}
+	isolated := a.cfg.Extensions.SidecarMode == "isolated"
+	if spec.Cgroup != "" {
+		defer os.Remove(spec.Cgroup)
+	}
+	if isolated {
+		if spec.Cgroup == "" || a.cfg.StateDir == "" {
+			return errors.New("isolated sidecar needs delegated cgroup v2 (cpu, memory, pids, swap) and a private state directory")
+		}
+		spec.IdentityDir = a.cfg.StateDir
+	}
 	raw, _ := json.Marshal(spec)
 	self, err := os.Executable()
 	if err != nil {
@@ -649,8 +689,12 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	if err := sidecar.InheritCapabilities(cmd); err != nil {
 		return err
 	}
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
+	var streams []io.Reader
+	if !isolated {
+		stdout, _ := cmd.StdoutPipe()
+		stderr, _ := cmd.StderrPipe()
+		streams = []io.Reader{stdout, stderr}
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -659,7 +703,7 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	a.log.Info("extension sidecar started", "extension", e.ID, "pid", pid)
 	limiter := newLineLimiter()
 	var wg sync.WaitGroup
-	for _, r := range []io.Reader{stdout, stderr} {
+	for _, r := range streams {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -683,15 +727,19 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	}()
 	health := time.NewTicker(5 * time.Second)
 	defer health.Stop()
-	statusAt := time.Time{}
-	client := unixHTTPClient(sock, 3*time.Second)
+	peer := 0
+	if isolated {
+		peer = pid
+	}
+	client := unixHTTPClient(sock, 3*time.Second, peer)
 	check := func() {
 		ok := sidecarGet(ctx, client, s.HealthPath) != nil
 		var status json.RawMessage
-		if ok && time.Since(statusAt) > 30*time.Second {
-			statusAt = time.Now()
+		var receipts *sidecarReceipts
+		if ok {
 			if body := sidecarGet(ctx, client, "/status"); len(body) <= 2048 && json.Valid(body) {
 				status = body
+				receipts = readSidecarReceipts(ctx, client, body)
 			}
 		}
 		changed := false
@@ -705,9 +753,7 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 			} else if p.state == "running" {
 				p.state, p.since = "unhealthy", time.Now()
 			}
-			if status != nil {
-				p.status = status
-			}
+			p.status, p.receipts = status, receipts
 		})
 		if changed {
 			a.wakeExtensions()
@@ -745,6 +791,10 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 // sidecarGet answers the body of a 200 to GET path on the sidecar's
 // socket, nil otherwise.
 func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
+	return sidecarRead(ctx, client, path, 4096)
+}
+
+func sidecarRead(ctx context.Context, client *http.Client, path string, limit int64) []byte {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sidecar"+path, nil)
 	if err != nil {
 		return nil
@@ -754,7 +804,7 @@ func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
 		return nil
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit))
 	if err != nil || res.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -764,13 +814,20 @@ func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
 	return body
 }
 
-func unixHTTPClient(sock string, timeout time.Duration) *http.Client {
+func unixHTTPClient(sock string, timeout time.Duration, pid int) *http.Client {
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
+			MaxResponseHeaderBytes: 16 << 10,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
+				conn, err := d.DialContext(ctx, "unix", sock)
+				if err == nil && pid != 0 && !sidecarPeer(conn, pid) {
+					conn.Close()
+					return nil, errors.New("unexpected sidecar socket owner")
+				}
+				return conn, err
 			},
 			DisableKeepAlives: true,
 		},
@@ -855,6 +912,15 @@ func (a *Agent) sidecarCgroup(e configir.Extension) string {
 		return ""
 	}
 	parent := filepath.Join("/sys/fs/cgroup", rel)
+	isolated := a.cfg.Extensions.SidecarMode == "isolated"
+	if isolated {
+		// DelegateSubgroup=agent keeps the delegating service's root
+		// unpopulated, as required by the domain controllers.
+		if filepath.Base(parent) != "agent" || filepath.Dir(parent) == "/sys/fs/cgroup" {
+			return ""
+		}
+		parent = filepath.Dir(parent)
+	}
 	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0); err != nil {
 		return ""
 	}
@@ -868,11 +934,16 @@ func (a *Agent) sidecarCgroup(e configir.Extension) string {
 		"memory.swap.max": "0",
 		"pids.max":        strconv.Itoa(s.TasksMax),
 	}
-	if s.CPUPercent > 0 {
-		settings["cpu.max"] = strconv.Itoa(s.CPUPercent*1000) + " 100000"
+	cpu := s.CPUPercent
+	if isolated && cpu == 0 {
+		cpu = 100
+	}
+	if cpu > 0 {
+		settings["cpu.max"] = strconv.Itoa(cpu*1000) + " 100000"
 	}
 	for name, value := range settings {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0); err != nil && name != "memory.swap.max" {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0); err != nil && (isolated || name != "memory.swap.max") {
+			_ = os.Remove(dir)
 			return ""
 		}
 	}
@@ -880,24 +951,36 @@ func (a *Agent) sidecarCgroup(e configir.Extension) string {
 }
 
 // sidecarDetails is ExtensionStatus.details_json of an extension.
-func (a *Agent) sidecarDetails(id string) string {
+func (a *Agent) sidecarDetails(plan *configir.Plan, e configir.Extension, loaded bool) string {
 	a.ext.mu.Lock()
-	p := a.ext.sidecars[id]
+	p := a.ext.sidecars[e.ID]
 	a.ext.mu.Unlock()
-	if p == nil {
+	if p == nil || p.sha != e.SHA256 {
 		return ""
 	}
 	p.mu.Lock()
-	d := map[string]any{"sidecar": map[string]any{
+	sc := map[string]any{
 		"state": p.state, "pid": p.pid, "restarts": p.restarts, "last_exit": p.lastExit, "since": p.since.UTC().Format(time.RFC3339),
-	}}
-	if p.status != nil {
-		d["sidecar"].(map[string]any)["status"] = p.status
+		"isolated": a.cfg.Extensions.SidecarMode == "isolated" && p.ready && p.state == "running",
+	}
+	var receipts *sidecarReceipts
+	if p.ready && p.state == "running" && p.status != nil {
+		sc["status"] = p.status
+		if loaded && runnable(plan, e) {
+			receipts = p.receipts
+		}
 	}
 	p.mu.Unlock()
+	d := map[string]any{"sidecar": sc}
 	raw, err := json.Marshal(d)
 	if err != nil || len(raw) > 4096 {
 		return ""
+	}
+	if receipts != nil && receipts.matches(plan, e.ID) {
+		sc["receipts"] = receipts.loaded
+		if full, err := json.Marshal(d); err == nil && len(full) <= 65536 {
+			return string(full)
+		}
 	}
 	return string(raw)
 }

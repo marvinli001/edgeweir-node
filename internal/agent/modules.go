@@ -20,7 +20,9 @@ import (
 func (a *Agent) extraFeatures() []string {
 	out := append(slices.Clone(a.geoFeatures), a.moduleFeatures...)
 	if a.cfg.Extensions.Disabled {
-		out = slices.DeleteFunc(out, func(feature string) bool { return feature == configir.FeatureExtensionsEarlyHints })
+		out = slices.DeleteFunc(out, func(feature string) bool {
+			return feature == configir.FeatureExtensionsEarlyHints || feature == configir.FeatureExtensionsCacheOnly
+		})
 	}
 	if a.cfg.Image.Workers > 0 {
 		out = append(out, configir.FeatureImageConvert)
@@ -57,6 +59,11 @@ func (a *Agent) detectModules(ctx context.Context) {
 		a.log.Warn("OpenResty cannot send PROXY protocol to HTTP origins (edgeweir-openresty 1.31.1.1-3 or later can)", "err", err)
 	}
 	if !a.cfg.Extensions.Disabled {
+		if err := a.probeCacheOnly(ctx); err == nil {
+			features = append(features, configir.FeatureExtensionsCacheOnly)
+		} else {
+			a.log.Warn("OpenResty cannot enforce local cache reads", "err", err)
+		}
 		if err := a.probeEarlyHints(ctx); err == nil {
 			features = append(features, configir.FeatureExtensionsEarlyHints)
 		} else {
@@ -138,7 +145,21 @@ func (a *Agent) probeEarlyHints(ctx context.Context) error {
 	if err := fsutil.WriteFileAtomic(path, conf, 0o644); err != nil {
 		return err
 	}
-	return a.engine.Test(ctx, path)
+	return a.engine.ProbeLua(ctx, path)
+}
+
+func (a *Agent) probeCacheOnly(ctx context.Context) error {
+	p := a.cfg.Render.WithDefaults()
+	conf, err := render.CacheOnlyProbe(p)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(p.Prefix, "conf", "cache-only-probe.nginx.conf")
+	defer func() { _ = os.Remove(path) }()
+	if err := fsutil.WriteFileAtomic(path, conf, 0o644); err != nil {
+		return err
+	}
+	return a.engine.ProbeLua(ctx, path)
 }
 
 // installModSecurityConf writes the CRS configuration plan needs next to

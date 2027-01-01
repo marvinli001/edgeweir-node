@@ -15,6 +15,7 @@ done
 patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-nogroup.patch
 patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-upstream-proxy-protocol.patch
 patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-early-hints-ffi.patch
+patch -d "$nginx_src" -p1 --no-backup-if-mismatch </build/patches/nginx-cache-only.patch
 for p in /build/patches/yajl-*.patch; do patch -d "$yajl" -p1 --no-backup-if-mismatch <"$p"; done
 patch -d "$modsecurity_nginx" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch </build/patches/modsecurity-nginx-log-vars.patch
 patch -d "$modsecurity_nginx" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch </build/patches/modsecurity-nginx-response-body-range.patch

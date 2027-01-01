@@ -36,6 +36,9 @@ type Spec struct {
 	// Cgroup is the sidecar's cgroup v2 directory ("": none; the limits
 	// then come from rlimits only).
 	Cgroup string `json:"cgroup,omitempty"`
+	// IdentityDir enables strict isolation. The sidecar must not be able
+	// to traverse this directory after dropping privileges.
+	IdentityDir string `json:"identity_dir,omitempty"`
 	// MemoryBytes and Tasks become RLIMIT_DATA and RLIMIT_NPROC without a
 	// cgroup (RLIMIT_NPROC counts the sidecar user's tasks).
 	MemoryBytes uint64 `json:"memory_bytes"`
