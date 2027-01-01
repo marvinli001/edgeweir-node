@@ -336,6 +336,7 @@ func (g *l4Gateway) accept(l net.Listener, local bool) {
 		go g.serveHop(c, local)
 	}
 }
+
 // Split the remaining connect time across untried paths. A peer that
 // accepts a socket but stalls the handshake must not consume the fallback.
 func hopAttempt(ctx context.Context, remaining int, direct bool) (context.Context, context.CancelFunc) {
