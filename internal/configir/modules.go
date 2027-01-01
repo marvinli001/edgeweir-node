@@ -15,8 +15,8 @@ const (
 	FeatureBrotli        = "brotli-v1"
 	FeatureZstd          = "zstd-v1"
 	FeatureModSecurity   = "modsecurity-v1"
-	FeatureWAFCategories = "waf-categories-" + WAFCatalogVersion
-	FeatureWAFObserve    = "waf-observe-" + WAFCatalogVersion
+	FeatureWAFCategories = "waf-categories-crs-4-29-0-v1"
+	FeatureWAFObserve    = "waf-observe-crs-4-29-0-v1"
 )
 
 // Compression levels (TlsOptions.brotli_level, zstd_level): 0 takes the
