@@ -605,8 +605,10 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		crsDir        = fs.String("crs-dir", render.DefaultCRSDir, "OWASP CRS directory (crs-setup.conf and rules/); unicode.mapping is read from ../modsecurity/")
 		noExtensions  = fs.Bool("no-extensions", false, "turn node extensions off: do not announce extensions-v1, never download or load extension packages (the console cannot override it)")
 		extensionKeys = fs.String("extension-keys", "", "file of publisher keys (Ed25519 JWKs, one per line or a JSON array) extension packages must be signed with, on top of the console's trust store")
-		sidecarMode   = fs.String("sidecar-mode", "auto", "extension sidecars: auto (run them when the agent runs as root with --sidecar-user), user (the same, required) or off (never run one)")
+		sidecarMode   = fs.String("sidecar-mode", "auto", "extension sidecars: auto, user, isolated or per-site (require delegated cgroup v2 and a dedicated user, no child processes or output) or off")
 		sidecarUser   = fs.String("sidecar-user", "", "unprivileged user of its own that extension sidecars run as (needs the agent to run as root)")
+		cgroupRoot    = fs.String("sidecar-cgroup-root", "", "delegated cgroup v2 subtree for per-site sidecars (default: parent of agent subgroup)")
+		projection    = fs.String("sidecar-read-only", "", "isolated or per-site sidecar only: extension-id=/absolute/path to a read-only tmpfs directory")
 		sidecarDir    = fs.String("sidecar-dir", "", "directory of the sidecars' package copies, state and data (default: the state directory + \"-sidecar\")")
 		imageTimeout  = fs.Duration("image-timeout", imageconv.DefaultTimeout, "longest WebP / AVIF conversion (the child is killed and the original kept)")
 		mdTimeout     = fs.Duration("markdown-timeout", mdconv.DefaultTimeout, "longest Markdown conversion (the child is killed and the HTML kept)")
@@ -619,6 +621,22 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 	lf.register(fs)
 	if ok, code := parse(fs, args); !ok {
 		return code
+	}
+	switch *sidecarMode {
+	case "auto", "user", "off", "isolated", "per-site":
+	default:
+		fmt.Fprintln(stderr, "--sidecar-mode must be auto, user, isolated, per-site or off")
+		return 2
+	}
+	if *cgroupRoot != "" && (*sidecarMode != "per-site" || !strings.HasPrefix(*cgroupRoot, "/sys/fs/cgroup/") || filepath.Clean(*cgroupRoot) != *cgroupRoot) {
+		fmt.Fprintln(stderr, "--sidecar-cgroup-root requires per-site and a delegated subtree under /sys/fs/cgroup")
+		return 2
+	}
+	projectionID, projectionDir, _ := strings.Cut(*projection, "=")
+	if *projection != "" && (*sidecarMode != "isolated" && *sidecarMode != "per-site" || projectionID == "" || !filepath.IsAbs(projectionDir) ||
+		filepath.Clean(projectionDir) != projectionDir || projectionDir == "/") {
+		fmt.Fprintln(stderr, "--sidecar-read-only needs --sidecar-mode isolated or per-site and extension-id=/absolute/path")
+		return 2
 	}
 	log, err := lf.logger(stderr)
 	if err != nil {
@@ -766,6 +784,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		caBundle = abs(caBundle)
 	}
 	params := render.Params{
+		PerSiteSidecars:    *sidecarMode == "per-site",
 		Prefix:             prefix,
 		LuaDir:             abs(*luaDir),
 		CacheDir:           abs(*cacheDir),
@@ -937,6 +956,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 		Extensions: agent.ExtensionsConfig{
 			Disabled: *noExtensions, KeysFile: *extensionKeys,
 			SidecarMode: *sidecarMode, SidecarUser: *sidecarUser, SidecarDir: *sidecarDir,
+			CgroupRoot: *cgroupRoot, ProjectionID: projectionID, ProjectionDir: projectionDir,
 		},
 		NodeLogs:  nodeLogs,
 		DebugLogs: debugLogs,

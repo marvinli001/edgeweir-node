@@ -232,6 +232,9 @@ func (e *RemoteEngine) Version(ctx context.Context) (string, error) { return e.l
 func (e *RemoteEngine) ModuleFeatures(ctx context.Context) ([]string, error) {
 	return e.local.ModuleFeatures(ctx)
 }
+func (e *RemoteEngine) ProbeLua(ctx context.Context, conf string) error {
+	return e.local.ProbeLua(ctx, conf)
+}
 func (e *RemoteEngine) Started() <-chan struct{} { return e.started }
 
 // Test runs `nginx -t` in the supervisor.

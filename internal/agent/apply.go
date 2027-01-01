@@ -741,6 +741,9 @@ func (a *Agent) apply(ctx context.Context, cfg *nodev1.NodeConfig, key string) {
 	a.mu.Unlock()
 	a.log.Info("applying configuration", "revision", cfg.GetRevision(), "content_hash", cfg.GetContentHash(), "sites", len(cfg.GetSites()))
 	plan, err := configir.Build(cfg, a.buildOptions())
+	if err == nil {
+		err = configir.CheckGuardTransition(previousPlan, plan)
+	}
 	if err != nil {
 		a.fail(cfg, key, &permanentError{err})
 		return

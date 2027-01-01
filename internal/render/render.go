@@ -55,6 +55,7 @@ type Params struct {
 	// control socket's directory + "-ext"; outside it, so that sidecars
 	// never reach the control sockets).
 	ExtensionSocketDir string
+	PerSiteSidecars    bool
 	// EdgeSocket and EdgeTLSSocket are the local edge listeners (plain
 	// and TLS) of the agent's prefetch requests (default: edge.sock next
 	// to ControlSocket, edge-tls.sock next to EdgeSocket). Requests there

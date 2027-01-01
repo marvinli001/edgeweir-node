@@ -25,7 +25,7 @@ done
 connector="$work/build/src/ModSecurity-nginx-v1.0.6"
 nginx_src="$work/build/src/openresty-1.31.1.1/bundle/nginx-1.31.1"
 for patch in nginx-CVE-2026-121810 nginx-CVE-2026-123007 \
-    nginx-CVE-2026-123633 nginx-nogroup nginx-upstream-proxy-protocol nginx-early-hints-ffi; do
+    nginx-CVE-2026-123633 nginx-nogroup nginx-upstream-proxy-protocol nginx-early-hints-ffi nginx-cache-only; do
     patch -d "$nginx_src" -p1 --fuzz=0 --batch --forward <"$package/patches/$patch.patch"
 done
 for patch in modsecurity-nginx-log-vars modsecurity-nginx-response-body-range; do

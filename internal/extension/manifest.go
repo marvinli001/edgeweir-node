@@ -56,15 +56,27 @@ var reservedIDs = []string{"edgeweir", "core", "challenge", "session", "health",
 
 // Hooks and capabilities (sidecar: Lua API 2).
 var (
-	Hooks        = []string{"init", "access", "access_late", "header_filter", "body_filter", "log", "endpoint", "listen"}
-	Capabilities = []string{"verdicts", "request_headers", "request_body", "response_headers", "html_inject", "body_rewrite", "http_client", "timers", "sidecar", "early_hints"}
+	Hooks        = []string{"init", "cache_check", "access", "access_late", "header_filter", "body_filter", "log", "endpoint", "listen"}
+	Capabilities = []string{"verdicts", "request_headers", "request_body", "response_headers", "html_inject", "body_rewrite", "http_client", "timers", "sidecar", "early_hints", "cache_only"}
 	methods      = []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"}
 	fieldTypes   = []string{"string", "number", "boolean"}
 )
 
+// Marker binds the signed extension to an exact structured list member.
+type Marker struct {
+	Header string `json:"header"`
+	Member string `json:"member"`
+}
+
+func (m Marker) Valid() bool {
+	return regexp.MustCompile("(?i)^(sec|example)-[a-z0-9-]{1,40}-tags$").MatchString(m.Header) &&
+		regexp.MustCompile("^[A-Za-z0-9._~-]{1,64}$").MatchString(m.Member)
+}
+
 // Manifest is manifest.json. Config schemas stay raw: the console validates
 // them; the node only passes configuration through.
 type Manifest struct {
+	CacheOnly    *Marker           `json:"cache_only,omitempty"`
 	Format       string            `json:"format"`
 	ID           string            `json:"id"`
 	Version      string            `json:"version"`
@@ -220,6 +232,14 @@ func (m *Manifest) validate() error {
 		return errors.New("secret, sidecar and data need lua_api 2")
 	case (m.Sidecar != nil) != m.Has("sidecar"):
 		return errors.New("sidecar and the sidecar capability go together")
+	case m.Has("cache_only") != (m.CacheOnly != nil) || m.Has("cache_only") != slices.Contains(m.Hooks, "cache_check"):
+		return errors.New("cache_only requires a signed marker and cache_check")
+	case m.CacheOnly != nil && (m.Scope != ScopeSite || m.Requires.LuaAPI != 2 || !m.CacheOnly.Valid() ||
+		slices.ContainsFunc(m.Capabilities, func(c string) bool { return c != "cache_only" && c != "response_headers" }) ||
+		slices.ContainsFunc(m.Hooks, func(h string) bool {
+			return !slices.Contains([]string{"cache_check", "endpoint", "log", "header_filter"}, h)
+		})):
+		return errors.New("invalid cache constraint")
 	case m.Requires.LuaAPI < 2 && m.Has("early_hints"):
 		return errors.New("early_hints needs lua_api 2")
 	case m.Data != nil && m.Sidecar == nil:

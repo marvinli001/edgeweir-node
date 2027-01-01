@@ -16,6 +16,8 @@ http {
         local ffi = require("ffi")
         ffi.cdef[[int ngx_http_ffi_send_early_hints(void *r, void *links, size_t count);]]
         assert(ffi.C.ngx_http_ffi_send_early_hints)
+        io.stdout:write("edgeweir-ffi-ok\n")
+        os.exit(0)
     }
 }
 `, p.Prefix)), nil

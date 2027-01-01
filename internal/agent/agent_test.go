@@ -77,6 +77,11 @@ func (e *fakeEngine) Version(context.Context) (string, error) {
 	return "1.31.1.1", nil
 }
 
+func (e *fakeEngine) ProbeLua(_ context.Context, conf string) error {
+	_, err := os.ReadFile(conf)
+	return err
+}
+
 func (e *fakeEngine) Test(ctx context.Context, conf string) error {
 	b, err := os.ReadFile(conf)
 	if err != nil {
@@ -84,9 +89,6 @@ func (e *fakeEngine) Test(ctx context.Context, conf string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if strings.HasSuffix(conf, "early-hints-probe.nginx.conf") {
-		return nil
-	}
 	if e.hangTests && !strings.HasSuffix(conf, "modsecurity-probe.nginx.conf") {
 		e.tests++
 		e.mu.Unlock()

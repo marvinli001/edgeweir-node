@@ -1,0 +1,93 @@
+--- a/src/http/ngx_http_request.h
++++ b/src/http/ngx_http_request.h
+@@ -577,4 +577,5 @@
+ 
+     unsigned                          background:1;
++    unsigned                          cache_only:1;
+     unsigned                          health_check:1;
+ 
+--- a/src/http/ngx_http_upstream.c
++++ b/src/http/ngx_http_upstream.c
+@@ -586,6 +586,22 @@
+ }
+ 
+ 
++/* Monotonic for the entire main request, including internal redirects. */
++int
++ngx_http_ffi_cache_only(ngx_http_request_t *r, int discard)
++{
++    if (r == NULL || r != r->main) {
++        return NGX_ERROR;
++    }
++
++    r->cache_only = 1;
++    if (discard) {
++        r->header_only = 1;
++    }
++    return NGX_OK;
++}
++
++
+ static void
+ ngx_http_upstream_init_request(ngx_http_request_t *r)
+ {
+@@ -612,6 +628,14 @@
+ 
+         rc = ngx_http_upstream_cache(r, u);
+ 
++        if (r->main->cache_only
++            && (rc != NGX_OK || u->cache_status != NGX_HTTP_CACHE_HIT))
++        {
++            ngx_http_finalize_request(r, NGX_HTTP_SERVICE_UNAVAILABLE);
++            return;
++        }
++
++
+         if (rc == NGX_BUSY) {
+             r->write_event_handler = ngx_http_upstream_init_request;
+             return;
+@@ -645,6 +669,11 @@
+ 
+ #endif
+ 
++    if (r->main->cache_only) {
++        ngx_http_finalize_request(r, NGX_HTTP_SERVICE_UNAVAILABLE);
++        return;
++    }
++
+     u->store = u->conf->store;
+ 
+     if (!u->store && !r->post_action && !u->conf->ignore_client_abort) {
+@@ -930,7 +959,7 @@
+         }
+ 
+-        c->lock = u->conf->cache_lock;
++        c->lock = !r->main->cache_only && u->conf->cache_lock;
+         c->lock_timeout = u->conf->cache_lock_timeout;
+         c->lock_age = u->conf->cache_lock_age;
+ 
+         u->cache_status = NGX_HTTP_CACHE_MISS;
+@@ -940,6 +969,10 @@
+     ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                    "http upstream cache: %i", rc);
+ 
++    if (r->main->cache_only && rc != NGX_OK) {
++        return NGX_DECLINED;
++    }
++
+     switch (rc) {
+ 
+     case NGX_HTTP_CACHE_STALE:
+--- a/src/http/ngx_http_file_cache.c
++++ b/src/http/ngx_http_file_cache.c
+@@ -651,6 +651,10 @@
+ 
+     now = ngx_time();
+ 
++    if (r->main->cache_only && c->valid_sec <= now) {
++        return NGX_DECLINED;
++    }
++
+     if (c->valid_sec < now) {
+         c->stale_updating = c->valid_sec + c->updating_sec >= now;
+         c->stale_error = c->valid_sec + c->error_sec >= now;

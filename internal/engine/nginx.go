@@ -105,6 +105,22 @@ func ParseVersion(out string) string {
 	return strings.TrimPrefix(line, "nginx version: ")
 }
 
+// ProbeLua actually executes init_by_lua, which nginx -t skips. Only
+// locally generated probes may run here. They exit before starting workers.
+func (n *Nginx) ProbeLua(ctx context.Context, conf string) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, n.cfg.Bin, n.args(conf, "-g", "daemon off; master_process off;")...)
+	out, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("OpenResty Lua probe: %w", err)
+	}
+	if string(out) != "edgeweir-ffi-ok\n" {
+		return errors.New("OpenResty did not confirm the FFI symbol")
+	}
+	return nil
+}
+
 // Test runs `openresty -t` against conf. The returned error carries
 // nginx's own diagnostics, which are reported to the console verbatim.
 func (n *Nginx) Test(ctx context.Context, conf string) error {
@@ -226,6 +242,8 @@ func (n *Nginx) runOnce(ctx context.Context) error {
 	cmd.Stdout = lw
 	cmd.Stderr = lw
 	cmd.SysProcAttr = sysProcAttr()
+	// A worker can inherit the logging pipe even after a master crash.
+	cmd.WaitDelay = time.Second
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start nginx: %w", err)
 	}
@@ -239,7 +257,15 @@ func (n *Nginx) runOnce(ctx context.Context) error {
 	}
 
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		err := cmd.Wait()
+		if err != nil {
+			// A failed master cannot reap the remaining workers. The process
+			// group belongs only to this invocation (Setpgid).
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		done <- err
+	}()
 	defer func() {
 		n.mu.Lock()
 		n.proc = nil
@@ -260,7 +286,7 @@ func (n *Nginx) runOnce(ctx context.Context) error {
 		case <-done:
 		case <-time.After(n.cfg.StopTimeout):
 			n.log.Warn("nginx did not stop in time, killing", "pid", cmd.Process.Pid)
-			_ = cmd.Process.Kill()
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-done
 		}
 		return ctx.Err()

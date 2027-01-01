@@ -17,7 +17,21 @@ import (
 
 	"github.com/marvinli001/edgeweir-node/internal/configir"
 	"github.com/marvinli001/edgeweir-node/internal/extension"
+	"github.com/marvinli001/edgeweir-node/internal/version"
 )
+
+func TestExtensionNodeVersion(t *testing.T) {
+	old := version.Version
+	t.Cleanup(func() { version.Version = old })
+	m := &extension.Manifest{}
+	m.Requires.Node = ">=1.11.0"
+	for v, want := range map[string]bool{"dev": false, "1.11.0-rc.0+gabc": false, "1.10.1": false, "1.11.0": true} {
+		version.Version = v
+		if (compatible(m) == nil) != want {
+			t.Errorf("unexpected compatibility for %s", v)
+		}
+	}
+}
 
 func cachedScopePackage(t *testing.T, scope string) (*Agent, configir.Extension, []byte) {
 	t.Helper()
@@ -74,7 +88,7 @@ func cachedScopePackage(t *testing.T, scope string) (*Agent, configir.Extension,
 func TestExtensionTreeScopeGuards(t *testing.T) {
 	for _, scope := range []string{"", extension.ScopeSite, extension.ScopeNode} {
 		a, e, manifest := cachedScopePackage(t, scope)
-		dir, err := a.extensionTree(context.Background(), &e, nil)
+		dir, err := a.extensionTree(context.Background(), &e, nil, true)
 		if err != nil {
 			t.Fatalf("site scope %q: %v", scope, err)
 		}
@@ -82,7 +96,7 @@ func TestExtensionTreeScopeGuards(t *testing.T) {
 		if err != nil || !bytes.Equal(got, manifest) {
 			t.Fatalf("signed manifest bytes changed: %v", err)
 		}
-		if cached, err := a.extensionTree(context.Background(), &e, nil); err != nil || cached != dir {
+		if cached, err := a.extensionTree(context.Background(), &e, nil, true); err != nil || cached != dir {
 			t.Fatalf("verified cache: %q, %v", cached, err)
 		}
 	}
@@ -96,11 +110,11 @@ func TestExtensionTreeScopeGuards(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, e, _ := cachedScopePackage(t, extension.ScopeNode)
-			if _, err := a.extensionTree(context.Background(), &e, nil); err != nil {
+			if _, err := a.extensionTree(context.Background(), &e, nil, true); err != nil {
 				t.Fatal(err)
 			}
 			change(t, a, &e)
-			dir, err := a.extensionTree(context.Background(), &e, nil)
+			dir, err := a.extensionTree(context.Background(), &e, nil, true)
 			want := name
 			if name == "body limit differs" {
 				want = "methods or body limit differ"
@@ -112,14 +126,14 @@ func TestExtensionTreeScopeGuards(t *testing.T) {
 	}
 	a, e, _ := cachedScopePackage(t, extension.ScopeNode)
 	e.Scope, e.Signature = "", "invalid"
-	if _, err := a.extensionTree(context.Background(), &e, nil); err == nil || strings.Contains(err.Error(), "configured scope") || strings.Contains(err.Error(), "unsupported runtime") {
+	if _, err := a.extensionTree(context.Background(), &e, nil, true); err == nil || strings.Contains(err.Error(), "configured scope") || strings.Contains(err.Error(), "unsupported runtime") {
 		t.Fatalf("scope considered before signature verification: %v", err)
 	}
 }
 
 func TestExtensionNodeCapability(t *testing.T) {
 	a := &Agent{}
-	a.moduleFeatures = []string{configir.FeatureExtensionsEarlyHints}
+	a.moduleFeatures = []string{configir.FeatureExtensionsEarlyHints, configir.FeatureExtensionsCacheOnly}
 	features := append(slices.Clone(configir.SupportedFeatures), a.extraFeatures()...)
 	if !slices.Contains(features, configir.FeatureExtensionsV2) || !slices.Contains(features, configir.FeatureExtensionsNode) {
 		t.Fatalf("extension runtime features %v", features)
@@ -128,7 +142,7 @@ func TestExtensionNodeCapability(t *testing.T) {
 	if !slices.Contains(features, configir.FeatureExtensionsEarlyHints) {
 		t.Fatalf("missing early hints feature: %v", features)
 	}
-	for _, feature := range []string{configir.FeatureExtensions, configir.FeatureExtensionsV2, configir.FeatureExtensionsNode, configir.FeatureExtensionsEarlyHints} {
+	for _, feature := range []string{configir.FeatureExtensions, configir.FeatureExtensionsV2, configir.FeatureExtensionsNode, configir.FeatureExtensionsEarlyHints, configir.FeatureExtensionsCacheOnly} {
 		if slices.Contains(a.extraFeatures(), feature) {
 			t.Fatalf("local disable announced %s", feature)
 		}

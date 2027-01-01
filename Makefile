@@ -131,6 +131,7 @@ lua-test: ## Run Lua unit tests with resty inside the OpenResty image
 		resty -I /lua --shdict "edgeweir_l4 1m" --shdict "edgeweir_l4_state 1m" --shdict "edgeweir_l4_stats 1m" /t/l4.lua && \
 		resty -I /lua --shdict "edgeweir_meta 1m" \
 			--shdict "ewx_68656c6c6f2d686561646572_state 64k" /t/ext.lua /examples/extensions/hello-header && \
+		resty -I /lua /t/cacheonly.lua && \
 		resty -I /lua /t/earlyhints.lua'
 
 .PHONY: docker
@@ -155,6 +156,7 @@ openresty-package-sbom: ## Finish packages and SBOM after a native Bake build
 	cd $(OPENRESTY_OUT) && ls -1 *_$(ARCH).* *.$(if $(filter arm64,$(ARCH)),aarch64,x86_64).rpm
 
 .PHONY: e2e e2e-early-hints
+e2e e2e-early-hints: export E2E_NODE_VERSION ?= $(VERSION)
 e2e-early-hints: ## Verify extension informational responses over HTTP/1.1, HTTP/2 and HTTP/3
 	bash test/e2e/early-hints.sh
 

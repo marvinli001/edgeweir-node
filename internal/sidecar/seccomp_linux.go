@@ -55,10 +55,14 @@ func jump(code uint16, k uint32, jt, jf uint8) unix.SockFilter {
 // ENOSYS (its flags are out of reach of a filter; libc falls back to
 // clone), clone with namespace flags EPERM; another architecture or the
 // x32 ABI kills the process.
-func filter() []unix.SockFilter {
+func filter(isolated, perSite bool) []unix.SockFilter {
 	arch := uint32(auditArchX8664)
 	if runtime.GOARCH == "arm64" {
 		arch = auditArchAArch64
+	}
+	cloneSkip := uint8(4)
+	if isolated {
+		cloneSkip += 2
 	}
 	p := []unix.SockFilter{
 		stmt(ldAbs, offArch),
@@ -69,11 +73,50 @@ func filter() []unix.SockFilter {
 		stmt(ret, retKillProcess),
 		jump(jeq, unix.SYS_CLONE3, 0, 1),
 		stmt(ret, retErrno|uint32(unix.ENOSYS)),
-		jump(jeq, unix.SYS_CLONE, 0, 4),
+		jump(jeq, unix.SYS_CLONE, 0, cloneSkip),
 		stmt(ldAbs, offArg0),
 		jump(jset, cloneNamespaces, 0, 1),
 		stmt(ret, retErrno|uint32(unix.EPERM)),
-		stmt(ret, retAllow),
+	}
+	if isolated {
+		p = append(p, jump(jset, unix.CLONE_THREAD, 1, 0), stmt(ret, retErrno|uint32(unix.EPERM)))
+	}
+	p = append(p, stmt(ret, retAllow))
+	if isolated {
+		skip := uint8(4)
+		if perSite {
+			// Landlock does not mediate connect to pathname sockets. Only
+			// accept streams on the private listener, never initiate IPC.
+			p = append(p, jump(jeq, unix.SYS_CONNECT, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))
+			// Landlock does not cover chmod. Permit the listener's 0660
+			// only; a peer must not revoke the shared group’s socket access.
+			chmod := map[uint32]uint32{unix.SYS_FCHMOD: offArg0 + 8, unix.SYS_FCHMODAT: offArg0 + 16, unix.SYS_FCHMODAT2: offArg0 + 16}
+			if runtime.GOARCH == "amd64" {
+				chmod[90] = offArg0 + 8
+			}
+			for nr, arg := range chmod {
+				p = append(p, jump(jeq, nr, 0, 4), stmt(ldAbs, arg), jump(jeq, 0660, 1, 0),
+					stmt(ret, retErrno|uint32(unix.EPERM)), stmt(ret, retAllow))
+			}
+			skip += 4
+		}
+		p = append(p, jump(jeq, unix.SYS_SOCKET, 0, skip), stmt(ldAbs, offArg0),
+			jump(jeq, unix.AF_UNIX, 1, 0), stmt(ret, retErrno|uint32(unix.EPERM)))
+		if perSite {
+			// Restrict socket type too, so sendto cannot bypass connect.
+			p = append(p, stmt(ldAbs, offArg0+8), stmt(unix.BPF_ALU|unix.BPF_AND|unix.BPF_K, 15),
+				jump(jeq, unix.SOCK_STREAM, 1, 0), stmt(ret, retErrno|uint32(unix.EPERM)))
+		}
+		p = append(p, stmt(ret, retAllow))
+		// arm64 has no fork/vfork system calls.
+		if runtime.GOARCH == "amd64" {
+			for _, nr := range []uint32{57, 58} {
+				p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))
+			}
+		}
+		for _, nr := range []uint32{unix.SYS_SETSID, unix.SYS_SETPGID, unix.SYS_IO_URING_SETUP} {
+			p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))
+		}
 	}
 	for _, nr := range denied {
 		p = append(p, jump(jeq, nr, 0, 1), stmt(ret, retErrno|uint32(unix.EPERM)))

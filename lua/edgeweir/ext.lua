@@ -26,6 +26,31 @@ local _M = {}
 
 local byte, find, sub, lower, gsub, format = string.byte, string.find, string.sub, string.lower, string.gsub, string.format
 local concat = table.concat
+local ffi = require("ffi")
+
+-- ngx.now is a millisecond wall clock, refreshed by the event loop. Use
+-- CLOCK_MONOTONIC on Linux even across a yield or a system clock step.
+ffi.cdef[[
+typedef struct { long sec; long nsec; } ewx_timespec;
+int clock_gettime(int, ewx_timespec *);
+]]
+local stamp = ffi.new("ewx_timespec[1]")
+local function wall()
+  if ffi.os == "Linux" and ffi.C.clock_gettime(1, stamp) == 0 then
+    return tonumber(stamp[0].sec) + tonumber(stamp[0].nsec) * 1e-9
+  end
+  ngx.update_time()
+  return ngx.now()
+end
+
+local function worker_cpu()
+  -- CLOCK_THREAD_CPUTIME_ID excludes time spent descheduled and other
+  -- threads in the worker process.
+  if ffi.os == "Linux" and ffi.C.clock_gettime(3, stamp) == 0 then
+    return tonumber(stamp[0].sec) + tonumber(stamp[0].nsec) * 1e-9
+  end
+  return os.clock()
+end
 
 -- API is the highest Lua API this node runs; packages may require 1..API
 -- (extensions-v1, extensions-v2).
@@ -269,11 +294,16 @@ end
 -- prepare(s) orders a site's extensions (edgeweir.store.prepare): s._ext is
 -- {{id, config}} in hook order, nil without any.
 function _M.prepare(s)
-  s._ext = nil
+  s._ext, s._guards, s._guard_generation = nil, nil, nil
   if type(s.extensions) ~= "table" or #s.extensions == 0 then return end
   local list = {}
   for _, x in ipairs(s.extensions) do
-    if type(x) == "table" and type(x.id) == "string" then
+    if type(x) == "table" and x.id == "_cache_only" then
+      s._guards = x.config.records
+      local generations = {}
+      for i, g in ipairs(s._guards) do generations[i] = g.generation end
+      s._guard_generation = concat(generations, ".")
+    elseif type(x) == "table" and type(x.id) == "string" then
       list[#list + 1] = { id = x.id, config = type(x.config) == "table" and x.config or {} }
     end
   end
@@ -431,6 +461,18 @@ local HTTP_VERSIONS = { [1.0] = "1.0", [1.1] = "1.1", [2.0] = "2", [3.0] = "3" }
 
 -- api2 adds the calls of Lua API 2 to a (extension version 1.1).
 local function api2(e, a)
+  a.cache_ready = function()
+    need(e,"cache_only")
+    local site = ngx.ctx.edgeweir_site
+    return require("edgeweir.cacheonly").ready(site,e) and _M.cache_owner(site, e.id) ~= nil
+  end
+  a.public_response = function()
+    local c = ngx.ctx
+    return c.guard_anonymous and c.guard_public and not c.guard_id and require("edgeweir.cacheonly").public(ngx.header)
+  end
+  a.cache_result = function()
+    return ngx.ctx.guard_id == e.id and ngx.ctx.guard_result or nil
+  end
   a.early_hints = function(links)
     need(e, "early_hints")
     in_hooks(e, { "access", "access_late" })
@@ -449,12 +491,10 @@ local function api2(e, a)
   end
   a.req.verified_bot = function()
     in_hooks(e, { "access", "access_late" })
-    ngx.update_time()
-    local started = ngx.now()
+    local started = wall()
     local ok, verified, name = pcall(require("edgeweir.bots").request)
-    ngx.update_time()
     local st = req_state(e)
-    st.excluded = (st.excluded or 0) + (ngx.now() - started)
+    st.excluded = (st.excluded or 0) + (wall() - started)
     if ok and verified then return name end
     return nil
   end
@@ -517,7 +557,8 @@ local function api2(e, a)
   a.sidecar = {
     ready = function()
       need(e, "sidecar")
-      return _M.sidecar_ready(e.id)
+      local site = req_state(e).site
+      return _M.sidecar_ready(e.id, site and site.id)
     end,
     proxy = function(opts)
       need(e, "sidecar")
@@ -560,6 +601,13 @@ end
 local function api(e)
   local a = { id = e.id, version = e.version, api = e.lua_api or 1 }
   local var = function(name) return ngx.var[name] end
+  -- get_headers copies every field. Share one snapshot within a hook,
+  -- invalidated by mutations and never reused in another phase.
+  local function request_headers()
+    local st = req_state(e)
+    if not st.headers then st.headers = ngx.req.get_headers(0) end
+    return st.headers
+  end
 
   a.req = {
     method = function() return ngx.req.get_method() end,
@@ -568,10 +616,10 @@ local function api(e)
     query = function() return var("args") or "" end,
     uri = function() return var("request_uri") end,
     scheme = function() return var("scheme") end,
-    header = function(name) return header_value(ngx.req.get_headers(0)[name]) end,
+    header = function(name) return header_value(request_headers()[name]) end,
     headers = function()
       local out = {}
-      for k, v in pairs(ngx.req.get_headers(0)) do out[k] = header_value(v) end
+      for k, v in pairs(request_headers()) do out[k] = header_value(v) end
       return out
     end,
     cookie = function(name)
@@ -619,12 +667,14 @@ local function api(e)
       in_hooks(e, { "access", "access_late" })
       valid_header(name, value)
       ngx.req.set_header(name, value)
+      req_state(e).headers = nil
     end,
     clear_header = function(name)
       need(e, "request_headers")
       in_hooks(e, { "access", "access_late" })
       valid_header(name)
       ngx.req.clear_header(name)
+      req_state(e).headers = nil
     end,
   }
 
@@ -934,20 +984,29 @@ local function call(e, set, site, hook, ...)
   end
   local previous, excluded = st.hook, st.excluded
   st.hook, st.excluded = hook, 0
-  ngx.update_time()
-  local started = ngx.now()
+  local cpu, started = worker_cpu(), wall()
   local ok, res = pcall(fn, ew, ...)
   -- Time spent waiting for a verified crawler's DNS does not count.
-  started = started + (st.excluded or 0)
+  local elapsed = wall() - started - (st.excluded or 0)
+  local used = worker_cpu() - cpu
+  if hook == "access_late" then
+    local d = meta()
+    if d then
+      d:incr(shared_key(e, "late_calls"), 1, 0)
+      d:incr(shared_key(e, "late_wall_us"), math.floor(elapsed * 1e6 + 0.5), 0)
+      d:incr(shared_key(e, "late_cpu_us"), math.floor(used * 1e6 + 0.5), 0)
+    end
+  end
   st.hook, st.excluded = previous, excluded
-  ngx.update_time()
+  st.headers = nil
   if not ok then
     _M.fault(e, site and site.id, node and (hook .. " failed") or (hook .. ": " .. tostring(res)))
     return false
   end
   local io = e.caps.http_client and (hook == "access" or hook == "access_late" or hook == "endpoint")
-  if ngx.now() - started > ((io or (node and hook == "listen")) and _M.IO_BUDGET or _M.BUDGET) then
-    _M.fault(e, site and site.id, hook .. " over its budget")
+  if elapsed > ((io or (node and hook == "listen")) and _M.IO_BUDGET or _M.BUDGET) then
+    _M.fault(e, site and site.id, format("%s over its budget (wall=%.3fms worker_cpu=%.3fms)",
+      hook, elapsed * 1000, used * 1000))
     return false
   end
   return true, res
@@ -1017,6 +1076,35 @@ local function each(site, fn, request)
   end
 end
 
+function _M.cache_owner(site, id)
+  local owner
+  for _,x in ipairs(site._ext or {}) do
+    local e, set = usable(x.id, "site")
+    if not e or e.hooks.access or (e.hooks.access_late and not (e.caps.early_hints and #e.manifest.capabilities == 1))
+      or e.hooks.body_filter or e.caps.sidecar then return nil end
+    if x.id == id and type(e.mod.cache_check) == "function" then owner = {e=e,set=set,config=x.config} end
+  end
+  return owner
+end
+
+function _M.cache_check(site, guard, headers)
+  local owner = _M.cache_owner(site, guard.id)
+  if not owner or not require("edgeweir.cacheonly").ready(site,owner.e) then return false end
+  local e = owner.e
+  e.api = e.api or api(e)
+  local view = {site_config=owner.config,global_config=owner.set.config,req={
+    path=e.api.req.path, scheme=e.api.req.scheme, host=e.api.req.host, uri=e.api.req.uri,
+    header=function(k) return header_value(headers[lower(k)]) end,
+  }}
+  local start = wall()
+  local ok, result = pcall(e.mod.cache_check,view)
+  if not ok or wall()-start > _M.BUDGET then
+    _M.fault(e,site.id,"cache_check failed")
+    return false
+  end
+  return result == true
+end
+
 local function each_node(fn)
   for _, spec in ipairs(LIST) do
     local e, set = usable(spec.id, "node")
@@ -1079,9 +1167,32 @@ _M.hex = hex
 
 -- sidecar_ready reports whether the agent found the extension's sidecar
 -- healthy (PUT /v1/extensions/runtime).
-function _M.sidecar_ready(id)
+local function site_socket(id, site_id)
+  local d, e = meta(), EXT[id]
+  local value = d and e and site_id and d:get("ext_sidecar|" .. id .. "|" .. site_id)
+  if value and sub(value, 1, #e.sha256 + 1) == e.sha256 .. "|" then
+    return sub(value, #e.sha256 + 2)
+  end
+end
+
+function _M.sidecar_ready(id, site_id)
   local d = meta()
-  return d ~= nil and d:get("ext_sidecar|" .. id) == true
+  local digest = d and d:get("ext_sidecar|" .. id)
+  local e = EXT[id]
+  return e ~= nil and (digest == e.sha256 or site_socket(id, site_id) ~= nil)
+end
+
+-- The socket comes only from the agent, keyed by the resolved site. A
+-- retry must never resend the request to this or another site's process.
+function _M.sidecar_peer(id, fallback)
+  local balancer = require("ngx.balancer")
+  local socket
+  if not balancer.get_last_failure() then
+    socket = site_socket(id, ngx.var.edgeweir_site)
+    if socket then balancer.set_more_tries(1) end
+  end
+  local ok = balancer.set_current_peer("unix:" .. (socket or fallback))
+  if not ok then return ngx.exit(502) end
 end
 
 -- sidecar_enter hands the request to the extension's sidecar location
@@ -1109,9 +1220,19 @@ function _M.origin_access(id)
     if sub(name, 1, 11) == "x-edgeweir-" then ngx.req.clear_header(name) end
   end
   if type(site_id) ~= "string" or site_id == "" then return ngx.exit(400) end
-  local site = require("edgeweir.store").site_current(site_id)
+  -- A removed host must not follow site_current's previous-generation
+  -- fallback or be used to send one site's Host to another origin.
+  local site = require("edgeweir.store").lookup_host(ngx.var.host)
+  local e = usable(id, "site")
+  if not site or site.id ~= site_id or not e or not e.caps.sidecar then return ngx.exit(403) end
+  if site._guards then
+    local cache = require("edgeweir.cacheonly")
+    for _, g in ipairs(site._guards) do
+      if cache.match(headers[lower(g.header)], g.member) ~= false then return cache.refuse() end
+    end
+  end
   local on = false
-  for _, x in ipairs(site and site._ext or {}) do
+  for _, x in ipairs(site._ext or {}) do
     if x.id == id then on = true end
   end
   if not on then return ngx.exit(403) end
@@ -1121,7 +1242,7 @@ function _M.origin_access(id)
 end
 
 -- put_runtime stores what the agent pushes (PUT /v1/extensions/runtime):
--- {secrets = {id = {current, previous, version}}, sidecars = {id = ready}}, base64
+-- {secrets = {id = {current, previous, version}}, sidecars = {id = sha256}}, base64
 -- secrets; extensions left out lose theirs.
 function _M.put_runtime(doc)
   local d = meta()
@@ -1133,9 +1254,9 @@ function _M.put_runtime(doc)
       keep["ext_secret|" .. id] = true
     end
   end
-  for id, ready in pairs(type(doc.sidecars) == "table" and doc.sidecars or {}) do
-    if type(id) == "string" then
-      d:set("ext_sidecar|" .. id, ready == true)
+  for id, digest in pairs(type(doc.sidecars) == "table" and doc.sidecars or {}) do
+    if type(id) == "string" and type(digest) == "string" then
+      d:set("ext_sidecar|" .. id, digest)
       keep["ext_sidecar|" .. id] = true
     end
   end
@@ -1157,7 +1278,7 @@ function _M.verdict(site, v, run_challenge, deny)
   local rule = "ext:" .. v.id
   if kind == "sidecar" then
     count(v.id .. ".sidecar", 1)
-    if not _M.sidecar_ready(v.id) then
+    if not _M.sidecar_ready(v.id, site.id) then
       if v.fail == "open" then return nil end
       reasons.set("extension", rule)
       return true, deny(502, "extension", "extension unavailable")
@@ -1455,6 +1576,20 @@ end
 
 -- log runs the log hooks (edgeweir.stats, before the access log).
 function _M.log(site)
+  local id = ngx.ctx.guard_id
+  if id then
+    if ngx.ctx.guard_proof then return end
+    local e,set = usable(id,"site")
+    local bound = false
+    for _, x in ipairs(site._ext or {}) do
+      if x.id == id then bound = true; break end
+    end
+    if bound and e and e.caps.cache_only and e.hooks.log and require("edgeweir.cacheonly").ready(site, e) then
+      e.api = e.api or api(e)
+      call(e,set,site,"log")
+    else count(id .. ".guard_denied",1) end
+    return
+  end
   -- ngx.is_subrequest raises outside a request (the Lua tests' timers).
   if ngx.get_phase() ~= "timer" and ngx.is_subrequest then return end
   if ngx.ctx.edgeweir_ext_listener then return end
@@ -1467,6 +1602,7 @@ end
 
 -- Node log hooks follow site hooks, without any site-extension association.
 function _M.node_log(site)
+  if ngx.ctx.guard_id then return end
   if ngx.ctx.edgeweir_ext_listener then return end
   if ngx.get_phase() ~= "timer" and ngx.is_subrequest then return end
   if ngx.ctx.edgeweir_node_ext_logged then return end
@@ -1488,6 +1624,9 @@ function _M.status()
       error = (EXT[spec.id] and EXT[spec.id].err) or (d and d:get(key("err"))) or "",
       faults = d and d:get(key("faults")) or 0,
       trips = d and d:get(key("trips")) or 0,
+      access_late_calls = d and d:get(key("late_calls")) or 0,
+      access_late_wall_us = d and d:get(key("late_wall_us")) or 0,
+      access_late_worker_cpu_us = d and d:get(key("late_cpu_us")) or 0,
     }
   end
   return out

@@ -175,6 +175,50 @@ func TestManagedLifecycle(t *testing.T) {
 	}
 }
 
+func TestManagedWorkerHoldsLogPipe(t *testing.T) {
+	for _, crash := range []bool{false, true} {
+		n, dir := setupFake(t, true)
+		n.cfg.StopTimeout = 100 * time.Millisecond
+		const script = `#!/bin/sh
+trap '' QUIT
+sleep 10 &
+echo $! > "$FAKE_NGINX_DIR/worker"
+wait
+`
+		if err := os.WriteFile(n.cfg.Bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- n.runOnce(ctx) }()
+		<-n.Started()
+		worker := filepath.Join(dir, "worker")
+		childproc.Wait(t, "worker pid", func() bool { return lines(t, worker) == 1 })
+		raw, _ := os.ReadFile(worker)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil || pid <= 1 {
+			t.Fatal("bad worker pid")
+		}
+		if crash {
+			if err := syscall.Kill(n.ProcessID(), syscall.SIGKILL); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			cancel()
+		}
+		select {
+		case <-done:
+		case <-time.After(4 * time.Second):
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("worker held open the master's log pipe")
+		}
+		childproc.Wait(t, "worker stopped", func() bool {
+			return syscall.Kill(pid, 0) == syscall.ESRCH
+		})
+	}
+}
+
 func TestUnmanagedReload(t *testing.T) {
 	n, dir := setupFake(t, false)
 	if !n.Running() {

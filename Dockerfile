@@ -41,6 +41,8 @@ ENV GOGC=25 GOMEMLIMIT=2GiB GOFLAGS=-p=1
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY scripts/third-party-notices.sh /usr/local/bin/go-notices
+RUN --mount=type=cache,target=/go/pkg/mod go-notices >/GO-NOTICES
 COPY cmd ./cmd
 COPY internal ./internal
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
@@ -71,7 +73,10 @@ RUN set -eu; \
       *) exit 1 ;; \
     esac; \
     wget -q --header='Accept: application/octet-stream' -O /cosign \
-      "https://api.github.com/repos/sigstore/cosign/releases/assets/$asset"; \
+      "https://api.github.com/repos/sigstore/cosign/releases/assets/$asset" || \
+      wget -q -O /cosign "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-$TARGETARCH"; \
+    wget -q -O /cosign.LICENSE "https://raw.githubusercontent.com/sigstore/cosign/11926fa5bbbbde47e88fc006b625a17769b743b2/LICENSE"; \
+    echo "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  /cosign.LICENSE" | sha256sum -c -; \
     echo "$digest  /cosign" | sha256sum -c -; chmod 0755 /cosign
 
 # IPinfo Lite (country + ASN, CC BY-SA 4.0), downloaded at build time when the
@@ -199,6 +204,23 @@ RUN set -eu; \
     esac
 COPY LICENSE NOTICE /usr/share/doc/edgeweir-node/
 COPY --from=verifier /cosign /usr/local/bin/cosign
+RUN --mount=type=bind,from=build,source=/GO-NOTICES,target=/go-notices \
+    --mount=type=bind,source=packaging/openresty,target=/native \
+    --mount=type=bind,from=verifier,source=/cosign.LICENSE,target=/cosign.LICENSE \
+    set -eu; cd /usr/share/doc/edgeweir-node; \
+    native=$(awk '$1=="openresty"{print $2}' /native/sources.lock); \
+    release=$(awk '$1=="release:"{print $2}' /native/nfpm/edgeweir-openresty.yaml); \
+    test -n "$native"; test -n "$release"; \
+    echo "$native-$release" >../edgeweir-openresty/VERSION; \
+    { cat NOTICE /go-notices; printf '\ncosign v3.1.3 (Apache-2.0)\n'; cat /cosign.LICENSE; \
+      cat ../edgeweir-openresty/NOTICE; \
+      printf '\nDebian packages (copyright and licenses in /usr/share/doc/<package>/copyright and /usr/share/common-licenses):\n'; \
+      dpkg-query -W; \
+    } >THIRD-PARTY-NOTICES; \
+    grep -q 'Go standard library' THIRD-PARTY-NOTICES; \
+    grep -q 'OpenResty (bundle' THIRD-PARTY-NOTICES; \
+    grep -q 'OWASP CRS' THIRD-PARTY-NOTICES; \
+    chmod 0644 THIRD-PARTY-NOTICES
 COPY lua/ /usr/share/edgeweir-node/lua/
 # ipinfo_lite.mmdb + NOTICE, or nothing when built without the token.
 COPY --from=ipinfo /out/geoip/ /usr/share/edgeweir-node/geoip/

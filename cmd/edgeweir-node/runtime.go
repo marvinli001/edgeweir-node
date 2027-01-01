@@ -13,7 +13,7 @@ import (
 
 // Online upgrades replace the agent and Lua, while native packages are
 // installed separately. Keep their minimum here visible to operators.
-const minimumOpenRestyPackage = "1.31.1.1-6"
+const minimumOpenRestyPackage = "1.31.1.1-7"
 
 type runtimeRequirements struct {
 	AgentVersion       string `json:"agent_version"`

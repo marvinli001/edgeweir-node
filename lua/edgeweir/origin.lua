@@ -711,6 +711,13 @@ function _M.header_filter()
   -- carrier of cached Set-Cookie lines and the origin address; only the
   -- image converter the bytes a variant saved, only the Markdown converter
   -- the mark of a converted response.
+  h["X-Edgeweir-Public"] = nil
+  if ctx.site and ctx.site._guards and ngx.status == 200 and not ctx.edgeweir_failed and
+    not ctx.authorized and not ngx.var.http_cookie and not ngx.var.http_proxy_authorization and
+    not ngx.var.http_authorization and not ngx.var.http_x_api_key and
+    require("edgeweir.cacheonly").public(h) then
+    h["X-Edgeweir-Public"] = ctx.site._guard_generation
+  end
   h["X-Edgeweir-CC"] = nil
   h[setcookie.HEADER] = nil
   h[_M.UPSTREAM] = nil

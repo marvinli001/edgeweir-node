@@ -40,19 +40,22 @@ import (
 
 // extRuntime is extensionLoop's state.
 type extRuntime struct {
-	mu       sync.Mutex
-	secrets  map[string]*nodev1.ExtensionSecret
-	sidecars map[string]*sidecarProc
-	indexes  map[string]string // extension id -> digest of its last index.json
-	pushed   string            // digest of the last runtime document
-	pushedAt time.Time
+	packageMu sync.Mutex
+	mu        sync.Mutex
+	secrets   map[string]*nodev1.ExtensionSecret
+	sidecars  map[string]*sidecarProc
+	indexes   map[string]string // extension id -> digest of its last index.json
+	pushed    string            // digest of the last runtime document
+	pushedAt  time.Time
 }
 
 // sidecarProc is one running (or restarting) sidecar.
 type sidecarProc struct {
-	id, sha string
-	cancel  context.CancelFunc
-	done    chan struct{}
+	id, sha, site string
+	verifiedAt    time.Time
+	intact        func() bool
+	cancel        context.CancelFunc
+	done          chan struct{}
 
 	mu       sync.Mutex
 	state    string // starting, running, unhealthy, crashed, stopped, unsupported
@@ -61,6 +64,7 @@ type sidecarProc struct {
 	since    time.Time
 	ready    bool
 	status   json.RawMessage
+	receipts *sidecarReceipts
 	pid      int
 }
 
@@ -132,19 +136,19 @@ func (a *Agent) syncExtensionRuntime(ctx context.Context, plan *configir.Plan) {
 // syncSecrets fetches the secrets whose version changed.
 func (a *Agent) syncSecrets(ctx context.Context, plan *configir.Plan) {
 	var want []string
-	keep := map[string]bool{}
+	keep := map[string]uint32{}
 	a.ext.mu.Lock()
 	for _, e := range plan.Extensions {
-		if e.SecretVersion == 0 || e.Dir == "" {
+		if e.SecretVersion == 0 || !runnable(plan, e) {
 			continue
 		}
-		keep[e.ID] = true
+		keep[e.ID] = e.SecretVersion
 		if s := a.ext.secrets[e.ID]; s == nil || s.GetVersion() != e.SecretVersion {
 			want = append(want, e.ID)
 		}
 	}
-	for id := range a.ext.secrets {
-		if !keep[id] {
+	for id, s := range a.ext.secrets {
+		if keep[id] != s.GetVersion() {
 			delete(a.ext.secrets, id)
 		}
 	}
@@ -162,7 +166,7 @@ func (a *Agent) syncSecrets(ctx context.Context, plan *configir.Plan) {
 	a.ext.mu.Lock()
 	defer a.ext.mu.Unlock()
 	for _, s := range res.Msg.GetSecrets() {
-		if keep[s.GetId()] && len(s.GetCurrent()) == 32 {
+		if keep[s.GetId()] != 0 && keep[s.GetId()] == s.GetVersion() && len(s.GetCurrent()) == 32 {
 			a.ext.secrets[s.GetId()] = s
 		}
 	}
@@ -179,15 +183,19 @@ func (a *Agent) pushExtensionRuntime(ctx context.Context) {
 	}
 	doc := struct {
 		Secrets  map[string]secret `json:"secrets"`
-		Sidecars map[string]bool   `json:"sidecars"`
-	}{Secrets: map[string]secret{}, Sidecars: map[string]bool{}}
+		Sidecars map[string]string `json:"sidecars"`
+	}{Secrets: map[string]secret{}, Sidecars: map[string]string{}}
 	a.ext.mu.Lock()
 	for id, s := range a.ext.secrets {
 		doc.Secrets[id] = secret{Current: base64.StdEncoding.EncodeToString(s.GetCurrent()), Previous: base64.StdEncoding.EncodeToString(s.GetPrevious()), Version: s.GetVersion()}
 	}
 	for id, p := range a.ext.sidecars {
 		p.mu.Lock()
-		doc.Sidecars[id] = p.ready
+		if p.ready && p.site == "" {
+			doc.Sidecars[id] = p.sha
+		} else if p.site != "" && p.verified() {
+			doc.Sidecars[id] = p.sha + "|" + a.siteSocket(id)
+		}
 		p.mu.Unlock()
 	}
 	raw, _ := json.Marshal(doc)
@@ -244,7 +252,7 @@ func (a *Agent) sidecarIDs() (uid, gid int, why string) {
 	if err != nil {
 		return 0, 0, err.Error()
 	}
-	if uid == 0 || gid == 0 || uid == os.Geteuid() {
+	if uid == 0 || gid == 0 || uid == os.Geteuid() || uid == a.nginxUID() || gid == os.Getegid() {
 		return 0, 0, "--sidecar-user must be an unprivileged user of its own"
 	}
 	return uid, gid, ""
@@ -284,6 +292,10 @@ func (a *Agent) nginxUID() int {
 // sidecar user, setgid, so that only the two reach the sockets in it.
 func (a *Agent) prepareSidecarSockets(id string) error {
 	dir, _, _ := a.cfg.Render.ExtensionSidecarSockets(id)
+	return a.prepareSocketDir(dir)
+}
+
+func (a *Agent) prepareSocketDir(dir string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
@@ -343,11 +355,42 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 	if why != "" {
 		return nil
 	}
+	if a.cfg.Extensions.SidecarMode != "per-site" {
+		return a.writeSidecarIndex(ctx, plan, e, dataDir, gid)
+	}
+	if err := mkdirOwned(dataDir, 0750, gid); err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	var first error
+	for _, site := range sidecarSites(plan, e.ID) {
+		keep[site.ID] = true
+		one := configir.Plan{Revision: plan.Revision, Sites: []configir.Site{site}}
+		if err := a.writeSidecarIndex(ctx, &one, e, filepath.Join(dataDir, site.ID), gid); err != nil && first == nil {
+			first = err
+		}
+	}
+	removeExcept(dataDir, keep)
+	return first
+}
+
+func (a *Agent) writeSidecarIndex(ctx context.Context, plan *configir.Plan, e configir.Extension, dataDir string, gid int) error {
 	if err := mkdirOwned(dataDir, 0o750, gid); err != nil {
 		return err
 	}
+	key := e.ID
+	perSite := a.cfg.Extensions.SidecarMode == "per-site"
+	if perSite {
+		key += "|" + plan.Sites[0].ID
+	}
 	idx := sidecarIndex{Revision: plan.Revision, Config: e.Config, Sites: map[string]sidecarIndexSite{}}
 	keep := map[string]bool{"index.json": true}
+	var staged []string
+	defer func() {
+		for _, path := range staged {
+			_ = os.Remove(path)
+		}
+	}()
 	for _, s := range plan.Sites {
 		i := slices.IndexFunc(s.Extensions, func(x configir.SiteExtension) bool { return x.ID == e.ID })
 		if i < 0 {
@@ -363,22 +406,27 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 		}
 		keep[s.ID] = true
 		siteDir := filepath.Join(dataDir, s.ID)
+		if perSite {
+			siteDir = dataDir
+		}
 		if err := mkdirOwned(siteDir, 0o750, gid); err != nil {
 			return err
 		}
-		names := map[string]bool{}
 		for _, d := range x.Data {
-			path := filepath.Join(siteDir, d.Name)
+			// Do not overwrite a file the last committed index still names.
+			path := filepath.Join(siteDir, "."+d.SHA256+"-"+d.Name)
+			if !fsutil.Exists(path) {
+				staged = append(staged, path)
+				// Migrate a legacy, name-only file even on an offline restart.
+				_ = os.Link(filepath.Join(siteDir, d.Name), path)
+			}
 			if err := a.ensureDataItem(ctx, e.ID, s.ID, d, path, gid); err != nil {
 				return fmt.Errorf("site %s, %s: %w", s.ID, d.Name, err)
 			}
-			names[d.Name] = true
 			site.Data = append(site.Data, sidecarIndexItem{Name: d.Name, SHA256: d.SHA256, Size: d.Size, Path: path})
 		}
-		removeExcept(siteDir, names)
 		idx.Sites[s.ID] = site
 	}
-	removeExcept(dataDir, keep)
 	raw, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return err
@@ -386,23 +434,44 @@ func (a *Agent) syncSidecarData(ctx context.Context, plan *configir.Plan, e conf
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
 	a.ext.mu.Lock()
-	same := a.ext.indexes[e.ID] == digest
+	same := a.ext.indexes[key] == digest
 	a.ext.mu.Unlock()
-	if same {
+	if same && fsutil.Exists(filepath.Join(dataDir, "index.json")) {
+		staged = nil
 		return nil
 	}
-	path := filepath.Join(dataDir, "index.json")
+	path := filepath.Join(dataDir, ".index.next")
+	defer os.Remove(path)
 	if err := fsutil.WriteFileAtomic(path, raw, 0o640); err != nil {
 		return err
 	}
 	if err := os.Chown(path, -1, gid); err != nil {
 		return err
 	}
+	staged = nil // Rename can fail on the directory fsync after publication.
+	if err := fsutil.Rename(path, filepath.Join(dataDir, "index.json")); err != nil {
+		return err
+	}
+	for id, site := range idx.Sites {
+		names := map[string]bool{}
+		for _, d := range site.Data {
+			names[filepath.Base(d.Path)] = true
+		}
+		if perSite {
+			names["index.json"] = true
+			removeExcept(dataDir, names)
+		} else {
+			removeExcept(filepath.Join(dataDir, id), names)
+		}
+	}
+	if !perSite {
+		removeExcept(dataDir, keep)
+	}
 	a.ext.mu.Lock()
-	a.ext.indexes[e.ID] = digest
-	p := a.ext.sidecars[e.ID]
+	a.ext.indexes[key] = digest
+	p := a.ext.sidecars[key]
 	a.ext.mu.Unlock()
-	if p != nil {
+	if p != nil && p.sha == e.SHA256 {
 		p.mu.Lock()
 		pid := p.pid
 		p.mu.Unlock()
@@ -485,7 +554,13 @@ func (a *Agent) reconcileSidecars(plan *configir.Plan) {
 	want := map[string]configir.Extension{}
 	for _, e := range plan.Extensions {
 		if e.Sidecar != nil && runnable(plan, e) {
-			want[e.ID] = e
+			if a.cfg.Extensions.SidecarMode == "per-site" {
+				for _, site := range sidecarSites(plan, e.ID) {
+					want[e.ID+"|"+site.ID] = e
+				}
+			} else {
+				want[e.ID] = e
+			}
 		}
 	}
 	a.ext.mu.Lock()
@@ -495,26 +570,32 @@ func (a *Agent) reconcileSidecars(plan *configir.Plan) {
 			p.cancel()
 			<-p.done
 			delete(a.ext.sidecars, id)
-			removeAllQuiet(filepath.Join(a.sidecarDir(), id, "package"))
+			delete(a.ext.indexes, id)
+			if p.site != "" {
+				removeAllQuiet(filepath.Dir(a.siteSocket(id)))
+			} else {
+				removeAllQuiet(filepath.Join(a.sidecarDir(), id, "package"))
+			}
 		}
 	}
 	for id, e := range want {
-		a.openOriginSocket(id)
+		_, site, _ := strings.Cut(id, "|")
+		if site == "" {
+			a.openOriginSocket(id)
+		}
 		if a.ext.sidecars[id] != nil {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		p := &sidecarProc{id: id, sha: e.SHA256, cancel: cancel, done: make(chan struct{}), state: "starting", since: time.Now()}
+		p := &sidecarProc{id: e.ID, site: site, sha: e.SHA256, cancel: cancel, done: make(chan struct{}), state: "starting", since: time.Now()}
 		a.ext.sidecars[id] = p
 		go a.superviseSidecar(ctx, p, e)
 	}
 	// Sidecars of extensions no plan has any more leave their directory.
 	entries, _ := os.ReadDir(a.sidecarDir())
 	for _, d := range entries {
-		if _, ok := want[d.Name()]; !ok && a.ext.sidecars[d.Name()] == nil {
-			if !slices.ContainsFunc(plan.Extensions, func(x configir.Extension) bool { return x.ID == d.Name() }) {
-				removeAllQuiet(filepath.Join(a.sidecarDir(), d.Name()))
-			}
+		if !slices.ContainsFunc(plan.Extensions, func(x configir.Extension) bool { return x.ID == d.Name() }) {
+			removeAllQuiet(filepath.Join(a.sidecarDir(), d.Name()))
 		}
 	}
 }
@@ -558,11 +639,16 @@ func (a *Agent) superviseSidecar(ctx context.Context, p *sidecarProc, e configir
 			msg = msg[:300]
 		}
 		p.set(func(p *sidecarProc) {
+			p.intact = nil
 			p.state, p.ready, p.pid, p.lastExit, p.since = "crashed", false, 0, msg, time.Now()
+			p.status, p.receipts = nil, nil
 			p.restarts++
 		})
 		a.wakeExtensions()
-		a.log.Warn("extension sidecar exited", "extension", e.ID, "err", msg, "restart_in", backoff.String())
+		if p.site != "" {
+			a.triggerReport()
+		}
+		a.log.Warn("extension sidecar exited", "extension", e.ID, "site", p.site, "err", msg, "restart_in", backoff.String())
 		if time.Since(started) > time.Minute {
 			backoff = time.Second
 		}
@@ -585,6 +671,18 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	stateDir := filepath.Join(root, "state")
 	dataDir := filepath.Join(root, "data")
 	_, sock, origin := a.cfg.Render.ExtensionSidecarSockets(e.ID)
+	if p.site != "" {
+		sock, origin = a.siteSocket(e.ID+"|"+p.site), ""
+		dataDir = filepath.Join(dataDir, p.site)
+		stateDir = filepath.Join(stateDir, p.site)
+		pkgDir = filepath.Join(root, "package", e.SHA256)
+		if !fsutil.Exists(filepath.Join(dataDir, "index.json")) {
+			return errors.New("site data unavailable")
+		}
+		if err := a.prepareSocketDir(filepath.Dir(sock)); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
@@ -602,7 +700,7 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	if err := a.prepareSidecarSockets(e.ID); err != nil {
 		return err
 	}
-	if err := copyPackage(e.Dir, pkgDir); err != nil {
+	if err := a.copySidecar(e.Dir, pkgDir); err != nil {
 		return fmt.Errorf("copy package: %w", err)
 	}
 	binary := filepath.Join(pkgDir, "sidecar", "linux-"+runtime.GOARCH, s.Binary)
@@ -612,6 +710,9 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 		})
 		<-ctx.Done()
 		return nil
+	}
+	if data, err := os.ReadFile(binary); err != nil || sha256.Sum256(data) != s.BinaryDigest {
+		return errors.New("sidecar executable does not match the signed package")
 	}
 	_ = os.Remove(sock)
 	replace := strings.NewReplacer("{socket}", sock, "{origin_socket}", origin, "{state}", stateDir, "{data}", dataDir)
@@ -625,6 +726,9 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 		"EDGEWEIR_EXT_STATE=" + stateDir, "EDGEWEIR_EXT_DATA=" + dataDir,
 		"EDGEWEIR_EXT_ID=" + e.ID, "EDGEWEIR_EXT_VERSION=" + e.Version,
 	}
+	if p.site != "" {
+		env = append(env, "EDGEWEIR_EXT_SITE_ID="+p.site)
+	}
 	keys := make([]string, 0, len(s.Env))
 	for k := range s.Env {
 		keys = append(keys, k)
@@ -635,8 +739,31 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	}
 	spec := sidecar.Spec{
 		Binary: binary, Args: args, Env: env, Dir: stateDir, UID: uid, GID: gid,
-		Cgroup:      a.sidecarCgroup(e),
+		PerSite: p.site != "", Cgroup: a.sidecarCgroup(e, p.site),
 		MemoryBytes: uint64(s.MemoryMB) << 20, Tasks: uint64(s.TasksMax),
+	}
+	isolated := a.cfg.Extensions.SidecarMode == "isolated" || spec.PerSite
+	if spec.Cgroup != "" {
+		defer os.Remove(spec.Cgroup)
+	}
+	if isolated {
+		if spec.Cgroup == "" || a.cfg.StateDir == "" {
+			return errors.New("isolated sidecar needs delegated cgroup v2 (cpu, memory, pids, swap) and a private state directory")
+		}
+		spec.IdentityDir = a.cfg.StateDir
+		spec.DataDir = dataDir
+		spec.SocketDir = filepath.Dir(sock)
+		if a.cfg.Extensions.ProjectionID == e.ID {
+			spec.ReadOnlyDir = filepath.Join(a.cfg.Extensions.ProjectionDir, p.site)
+		}
+	}
+	var intact func(int) bool
+	if spec.PerSite {
+		var err error
+		intact, err = siteGuard(spec, sock)
+		if err != nil {
+			return err
+		}
 	}
 	raw, _ := json.Marshal(spec)
 	self, err := os.Executable()
@@ -649,17 +776,21 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 	if err := sidecar.InheritCapabilities(cmd); err != nil {
 		return err
 	}
-	stdout, _ := cmd.StdoutPipe()
-	stderr, _ := cmd.StderrPipe()
+	var streams []io.Reader
+	if !isolated {
+		stdout, _ := cmd.StdoutPipe()
+		stderr, _ := cmd.StderrPipe()
+		streams = []io.Reader{stdout, stderr}
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	pid := cmd.Process.Pid
 	p.set(func(p *sidecarProc) { p.state, p.pid, p.since = "starting", pid, time.Now() })
-	a.log.Info("extension sidecar started", "extension", e.ID, "pid", pid)
+	a.log.Info("extension sidecar started", "extension", e.ID, "site", p.site, "pid", pid)
 	limiter := newLineLimiter()
 	var wg sync.WaitGroup
-	for _, r := range []io.Reader{stdout, stderr} {
+	for _, r := range streams {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -681,22 +812,57 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 		wg.Wait()
 		exited <- cmd.Wait()
 	}()
-	health := time.NewTicker(5 * time.Second)
+	interval := 5 * time.Second
+	if spec.PerSite {
+		interval = time.Second
+	}
+	health := time.NewTicker(interval)
 	defer health.Stop()
-	statusAt := time.Time{}
-	client := unixHTTPClient(sock, 3*time.Second)
+	peer := 0
+	if isolated {
+		peer = pid
+	}
+	client := unixHTTPClient(sock, 3*time.Second, peer)
+	verify := func() bool {
+		return sidecarLimitsIntact(spec.Cgroup, pid, e.Sidecar) && (intact == nil || intact(pid))
+	}
 	check := func() {
-		ok := sidecarGet(ctx, client, s.HealthPath) != nil
-		var status json.RawMessage
-		if ok && time.Since(statusAt) > 30*time.Second {
-			statusAt = time.Now()
-			if body := sidecarGet(ctx, client, "/status"); len(body) <= 2048 && json.Valid(body) {
-				status = body
+		if isolated && (!sidecarLimitsIntact(spec.Cgroup, pid, e.Sidecar) || spec.PerSite && fsutil.Exists(sock) && !intact(pid)) {
+			p.set(func(p *sidecarProc) {
+				p.state, p.ready, p.status, p.receipts = "unhealthy", false, nil, nil
+			})
+			a.wakeExtensions()
+			if spec.PerSite {
+				a.triggerReport()
 			}
+			_ = cmd.Process.Kill()
+			return
+		}
+		probe, cancel := context.WithTimeout(ctx, interval)
+		defer cancel()
+		ok := sidecarGet(probe, client, s.HealthPath) != nil
+		var status json.RawMessage
+		var receipts *sidecarReceipts
+		if ok {
+			if body := sidecarGet(probe, client, "/status"); len(body) <= 2048 && receiptObject(body) != nil {
+				status = body
+				receipts = readSidecarReceipts(probe, client, body)
+				if isolated {
+					status = numericStatus(body)
+				}
+			}
+		}
+		if spec.PerSite && ok && !verify() {
+			ok = false
+			_ = cmd.Process.Kill()
 		}
 		changed := false
 		p.set(func(p *sidecarProc) {
-			changed = p.ready != ok
+			changed = p.ready != ok || spec.PerSite && !sameSiteStatus(p.status, status, p.receipts, receipts)
+			if spec.PerSite {
+				p.intact = verify
+				p.verifiedAt = time.Now()
+			}
 			p.ready = ok
 			if ok {
 				if p.state != "running" {
@@ -705,11 +871,12 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 			} else if p.state == "running" {
 				p.state, p.since = "unhealthy", time.Now()
 			}
-			if status != nil {
-				p.status = status
-			}
+			p.status, p.receipts = status, receipts
 		})
 		if changed {
+			if spec.PerSite {
+				a.triggerReport()
+			}
 			a.wakeExtensions()
 		}
 	}
@@ -720,6 +887,11 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 		case err := <-exited:
 			return err
 		case <-ctx.Done():
+			if spec.PerSite {
+				_ = cmd.Process.Kill()
+				<-exited
+				return nil
+			}
 			if err := syscall.Kill(-pid, syscall.SIGTERM); err != nil {
 				a.log.Warn("extension sidecar not signalled", "extension", e.ID, "err", err)
 			}
@@ -745,6 +917,10 @@ func (a *Agent) runSidecar(ctx context.Context, p *sidecarProc, e configir.Exten
 // sidecarGet answers the body of a 200 to GET path on the sidecar's
 // socket, nil otherwise.
 func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
+	return sidecarRead(ctx, client, path, 4096)
+}
+
+func sidecarRead(ctx context.Context, client *http.Client, path string, limit int64) []byte {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sidecar"+path, nil)
 	if err != nil {
 		return nil
@@ -754,7 +930,7 @@ func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
 		return nil
 	}
 	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit))
 	if err != nil || res.StatusCode != http.StatusOK {
 		return nil
 	}
@@ -764,13 +940,20 @@ func sidecarGet(ctx context.Context, client *http.Client, path string) []byte {
 	return body
 }
 
-func unixHTTPClient(sock string, timeout time.Duration) *http.Client {
+func unixHTTPClient(sock string, timeout time.Duration, pid int) *http.Client {
 	return &http.Client{
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
+			MaxResponseHeaderBytes: 16 << 10,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
+				conn, err := d.DialContext(ctx, "unix", sock)
+				if err == nil && pid != 0 && !sidecarPeer(conn, pid) {
+					conn.Close()
+					return nil, errors.New("unexpected sidecar socket owner")
+				}
+				return conn, err
 			},
 			DisableKeepAlives: true,
 		},
@@ -845,7 +1028,7 @@ func copyPackage(src, dst string) error {
 
 // sidecarCgroup creates the sidecar's cgroup v2 with its limits when the
 // agent's own cgroup allows it; "" otherwise (rlimits then).
-func (a *Agent) sidecarCgroup(e configir.Extension) string {
+func (a *Agent) sidecarCgroup(e configir.Extension, site string) string {
 	raw, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
 		return ""
@@ -855,49 +1038,108 @@ func (a *Agent) sidecarCgroup(e configir.Extension) string {
 		return ""
 	}
 	parent := filepath.Join("/sys/fs/cgroup", rel)
+	isolated := a.cfg.Extensions.SidecarMode == "isolated" || site != ""
+	if site != "" && a.cfg.Extensions.CgroupRoot != "" {
+		parent = a.cfg.Extensions.CgroupRoot
+	} else if isolated {
+		// DelegateSubgroup=agent keeps the delegating service's root
+		// unpopulated, as required by the domain controllers.
+		if filepath.Base(parent) != "agent" || filepath.Dir(parent) == "/sys/fs/cgroup" {
+			return ""
+		}
+		parent = filepath.Dir(parent)
+	}
 	if err := os.WriteFile(filepath.Join(parent, "cgroup.subtree_control"), []byte("+memory +pids +cpu"), 0); err != nil {
 		return ""
 	}
 	dir := filepath.Join(parent, "ewx-"+e.ID)
+	if site != "" {
+		dir = filepath.Join(parent, siteName(e.ID+"|"+site))
+		if !isCgroupV2(parent) {
+			return ""
+		}
+		// An unclean agent shutdown can leave an empty subgroup behind.
+		if err := os.Mkdir(dir, 0755); err != nil {
+			if !os.IsExist(err) || os.Remove(dir) != nil || os.Mkdir(dir, 0755) != nil {
+				return ""
+			}
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return ""
 	}
-	s := e.Sidecar
-	settings := map[string]string{
-		"memory.max":      strconv.FormatInt(int64(s.MemoryMB)<<20, 10),
-		"memory.swap.max": "0",
-		"pids.max":        strconv.Itoa(s.TasksMax),
-	}
-	if s.CPUPercent > 0 {
-		settings["cpu.max"] = strconv.Itoa(s.CPUPercent*1000) + " 100000"
-	}
-	for name, value := range settings {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0); err != nil && name != "memory.swap.max" {
+	for name, value := range sidecarLimits(e.Sidecar, isolated) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0); err != nil && (isolated || name != "memory.swap.max") {
+			_ = os.Remove(dir)
 			return ""
 		}
 	}
 	return dir
 }
 
+func sidecarLimits(s *configir.ExtensionSidecar, isolated bool) map[string]string {
+	settings := map[string]string{
+		"memory.max":      strconv.FormatInt(int64(s.MemoryMB)<<20, 10),
+		"memory.swap.max": "0",
+		"pids.max":        strconv.Itoa(s.TasksMax),
+	}
+	cpu := s.CPUPercent
+	if isolated && cpu == 0 {
+		cpu = 100
+	}
+	if cpu > 0 {
+		settings["cpu.max"] = strconv.Itoa(cpu*1000) + " 100000"
+	}
+	return settings
+}
+
+func sidecarLimitsIntact(dir string, pid int, s *configir.ExtensionSidecar) bool {
+	settings := sidecarLimits(s, true)
+	settings["cgroup.procs"] = strconv.Itoa(pid)
+	for name, value := range settings {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || strings.TrimSpace(string(got)) != value {
+			return false
+		}
+	}
+	return true
+}
+
 // sidecarDetails is ExtensionStatus.details_json of an extension.
-func (a *Agent) sidecarDetails(id string) string {
+func (a *Agent) sidecarDetails(plan *configir.Plan, e configir.Extension, loaded bool) string {
+	if a.cfg.Extensions.SidecarMode == "per-site" {
+		return a.siteDetails(plan, e, loaded)
+	}
 	a.ext.mu.Lock()
-	p := a.ext.sidecars[id]
+	p := a.ext.sidecars[e.ID]
 	a.ext.mu.Unlock()
-	if p == nil {
+	if p == nil || p.sha != e.SHA256 {
 		return ""
 	}
 	p.mu.Lock()
-	d := map[string]any{"sidecar": map[string]any{
+	sc := map[string]any{
 		"state": p.state, "pid": p.pid, "restarts": p.restarts, "last_exit": p.lastExit, "since": p.since.UTC().Format(time.RFC3339),
-	}}
-	if p.status != nil {
-		d["sidecar"].(map[string]any)["status"] = p.status
+	}
+	// Omit isolated: the process sandbox cannot attest isolation between
+	// tenants in the same process.
+	var receipts *sidecarReceipts
+	if p.ready && p.state == "running" && p.status != nil {
+		sc["status"] = p.status
+		if loaded && runnable(plan, e) {
+			receipts = p.receipts
+		}
 	}
 	p.mu.Unlock()
+	d := map[string]any{"sidecar": sc}
 	raw, err := json.Marshal(d)
 	if err != nil || len(raw) > 4096 {
 		return ""
+	}
+	if receipts != nil && receipts.matches(plan, e.ID) {
+		sc["receipts"] = receipts.loaded
+		if full, err := json.Marshal(d); err == nil && len(full) <= 65536 {
+			return string(full)
+		}
 	}
 	return string(raw)
 }

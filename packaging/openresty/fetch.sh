@@ -24,6 +24,12 @@ fetch() { # url file
   local -a headers=()
   case "$url" in
     https://github.com/*/releases/download/*)
+      # Prefer the pinned release URL. Anonymous API quotas are shared by
+      # all builders behind the same address. Verify either source below.
+      if curl -fsSL --proto '=https' --tlsv1.2 -o "$file.part" "$url"; then
+        mv "$file.part" "$file"
+        return 0
+      fi
       repo=${url#https://github.com/}
       repo=${repo%%/releases/download/*}
       release=${url#https://github.com/$repo/releases/download/}

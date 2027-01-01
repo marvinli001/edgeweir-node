@@ -4,4 +4,5 @@ bin
 dist
 *.test
 coverage.out
+.local
 out
