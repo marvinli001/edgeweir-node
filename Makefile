@@ -70,7 +70,7 @@ pin-check: ## Fail if an image or GitHub Action is referenced by a movable tag
 
 .PHONY: lua-test
 lua-test: ## Run Lua unit tests with resty inside the OpenResty image
-	docker run --rm -v "$(CURDIR)/lua:/lua:ro" -v "$(CURDIR)/test/lua:/t:ro" -v "$(CURDIR)/examples:/examples:ro" $(OPENRESTY_FAT) sh -c '\
+	docker run --rm --network none -v "$(CURDIR)/lua:/lua:ro" -v "$(CURDIR)/test/lua:/t:ro" -v "$(CURDIR)/examples:/examples:ro" $(OPENRESTY_FAT) sh -c '\
 		resty -I /lua --shdict "edgeweir_sites 4m" --shdict "edgeweir_meta 1m" --shdict "edgeweir_stats 4m" \
 			--shdict "edgeweir_purge 4m" --shdict "edgeweir_health 1m" --shdict "edgeweir_policy_logs 1m" --shdict "edgeweir_topstats 4m" \
 			--shdict "edgeweir_bans 4m" --shdict "edgeweir_tags 1m" --shdict "edgeweir_purge_rate 1m" /t/run.lua && \
@@ -101,7 +101,7 @@ lua-test: ## Run Lua unit tests with resty inside the OpenResty image
 			--shdict "edgeweir_bans 1m" --shdict "edgeweir_cc 1m" --shdict "edgeweir_challenge 1m" \
 			--shdict "edgeweir_purge 1m" --shdict "edgeweir_tags 1m" /t/uripath.lua && \
 		resty -I /lua --shdict "edgeweir_sites 4m" --shdict "edgeweir_meta 1m" --shdict "edgeweir_cc 1m" --shdict "edgeweir_bans 1m" /t/domains.lua && \
-		resty -I /lua /t/sigv4.lua && resty -I /lua /t/expressions.lua && resty -I /lua /t/http3.lua && resty -I /lua /t/ja4.lua && \
+		resty -I /lua /t/obs.lua && resty -I /lua /t/sigv4.lua && resty -I /lua /t/expressions.lua && resty -I /lua /t/http3.lua && resty -I /lua /t/ja3.lua && resty -I /lua /t/ja4.lua && \
 		resty -I /lua /t/compress.lua && \
 		resty -I /lua --shdict "edgeweir_stats 1m" --shdict "edgeweir_topstats 1m" --shdict "edgeweir_logs 1m" /t/imageconv.lua && \
 		resty -I /lua --shdict "edgeweir_stats 1m" --shdict "edgeweir_topstats 1m" --shdict "edgeweir_logs 1m" /t/markdown.lua && \
@@ -112,6 +112,7 @@ lua-test: ## Run Lua unit tests with resty inside the OpenResty image
 			--shdict "edgeweir_health 1m" --shdict "edgeweir_policy_logs 1m" --shdict "edgeweir_stats 1m" --shdict "edgeweir_topstats 1m" /t/tls.lua && \
 		resty -I /lua --shdict "edgeweir_stats 4m" --shdict "edgeweir_topstats 4m" --shdict "edgeweir_logs 1m" /t/waf.lua && \
 		resty -I /lua --shdict "edgeweir_challenge 4m" --shdict "edgeweir_bans 1m" --shdict "edgeweir_cc 1m" /t/challenge.lua && \
+		resty -I /lua --shdict "edgeweir_defense 8m" /t/defense.lua && \
 		resty -I /lua --shdict "edgeweir_cc 8m" --shdict "edgeweir_bans 4m" /t/cc.lua && \
 		resty -I /lua --shdict "edgeweir_rate_61 256k" --shdict "edgeweir_rate_62 256k" --shdict "edgeweir_policy_logs 1m" --shdict "edgeweir_cc 1m" /t/ratelimit.lua && \
 		resty -I /lua --shdict "edgeweir_bans 4m" /t/bans.lua && resty -I /lua --shdict "edgeweir_bans 64k" /t/bans_memory.lua && \
@@ -155,10 +156,14 @@ openresty-package-sbom: ## Finish packages and SBOM after a native Bake build
 		-o spdx-json=$(OPENRESTY_OUT)/edgeweir-openresty_$(OPENRESTY_VERSION)-$(OPENRESTY_RELEASE)_$(ARCH).sbom.json
 	cd $(OPENRESTY_OUT) && ls -1 *_$(ARCH).* *.$(if $(filter arm64,$(ARCH)),aarch64,x86_64).rpm
 
-.PHONY: e2e e2e-early-hints
+.PHONY: e2e e2e-early-hints e2e-rule-replay
 e2e e2e-early-hints: export E2E_NODE_VERSION ?= $(VERSION)
 e2e-early-hints: ## Verify extension informational responses over HTTP/1.1, HTTP/2 and HTTP/3
 	bash test/e2e/early-hints.sh
+
+CORE_DIR ?= ../edgeweir
+e2e-rule-replay: ## Compare Core's replay vector with bin/edgeweir-node in a networkless container
+	node test/e2e/rule-replay/run.mjs "$(CORE_DIR)" "$(OPENRESTY_FAT)"
 
 e2e: ## Run the container smoke test (fake console + node + origin)
 	./test/e2e/run.sh

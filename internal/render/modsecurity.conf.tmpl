@@ -70,4 +70,4 @@ SecRule REQUEST_HEADERS:{{ $.ExHeader }} "@contains ,{{ .Token }}," \
 {{- end }}
 {{- end }}
 
-Include {{ .CRSDir }}/rules/*.conf
+{{ .Rules }}

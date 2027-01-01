@@ -305,6 +305,8 @@ end
 -- headers as the rules left them, original_path the normalized path before
 -- any rewrite, acme whether the request is an HTTP-01 token for the origin.
 -- Returns true: the request goes on to the cache and origin.
+local stream = require("edgeweir.stream")
+
 local function route(site, pctx, headers, host, original_path, acme)
   local var = ngx.var
   var.edgeweir_origin_layer = _M.origin_layer(site)
@@ -312,6 +314,15 @@ local function route(site, pctx, headers, host, original_path, acme)
   local method = ngx.req.get_method()
   -- Markdown for Agents: a request that asks for Markdown goes through the
   -- agent's converter whether or not it is cached.
+  local p = ngx.ctx.stream
+  if p then
+    ngx.req.set_header("X-Edgeweir-Stream", stream.mode(p) .. ":" .. p.idle_timeout_seconds)
+    if p.bypass_cache then
+      var.edgeweir_strip_ae = "1"
+      var.edgeweir_range_mode = "pass"
+      return true
+    end
+  end
   local md
   if site.markdown and (method == "GET" or method == "HEAD") and not acme then
     md = markdown.route(site, var, ngx.ctx, headers, original_path)
@@ -353,6 +364,7 @@ local function route(site, pctx, headers, host, original_path, acme)
   end
   local key_path = uripath.request_class(site).key
   if key_path then req.path = key_path end
+  req.obs_group = ngx.ctx.obs_group
   req.handed = ngx.ctx.edgeweir_found == "handed"
   if site._browser_ttl then
     -- For the browser TTL of the rule that decides the response.
@@ -451,6 +463,23 @@ local function after_ext(site, pctx, host, original_path, acme)
     var.edgeweir_origin_override = override
   end
 
+  if site._obs then
+    local ov = policy.parse_origin_header(override)
+    local group = ov and ov.group or ""
+    local pool = site._pools[group]
+    if pool and pool.obs then
+      if ov and (ov.host or ov.sni or ov.port) then return deny(400, "obs-target", "invalid origin override") end
+      if var.http_upgrade then return deny(400, "obs-upgrade", "invalid upgrade") end
+      local obs = require("edgeweir.obs")
+      local args = obs.query(var.args)
+      if not args then return deny(400, "obs-query", "invalid object query") end
+      if args ~= (var.args or "") then ngx.req.set_uri_args(args) end
+      obs.strip(headers)
+      ctx.obs_group = group
+      -- A retry may fetch another bucket, so a mixed pool cannot share one cache entry.
+      if #pool.primaries + #pool.backups > 1 then ctx.edgeweir_api_cache_bypass = true end
+    end
+  end
   var.edgeweir_site = site.id
   var.edgeweir_cache_zone = site.cache_zone
   -- The edge compresses: the origin sends (and the cache keeps) identity.
@@ -497,6 +526,20 @@ local function after_ext(site, pctx, host, original_path, acme)
   end
   -- Reading a body without Content-Length up to the site's own limit takes
   -- the edge location of that limit (body_access continues there).
+  local p = not acme and stream.match(site.stream_policies, host, var.uri, ngx.req.get_method())
+  if p then
+    ctx.stream = p
+    ctx.edgeweir_original_args, ctx.edgeweir_log_headers = nil, nil
+    if p.bypass_cache then
+      ctx.stream_location = "@edgeweir_stream_" .. stream.mode(p)
+    end
+    if not p.request_buffering then
+      -- A rounded-up body tier would allow bytes past the configured limit.
+      local limit = tonumber(rule_limit or site.body_limit) or 0
+      ctx.stream_location = ctx.stream_location .. "_" .. string.format("%d", limit)
+      return route(site, pctx, headers, host, original_path, acme)
+    end
+  end
   local tier = _M.body_tier(rule_limit, site.body_limit)
   if tier then
     ctx.edgeweir_acme = acme
@@ -767,10 +810,20 @@ local function access()
       return deny(429, "ip-greylisted", "rate limited")
     end
   end
+  local defend
+  if ngx.shared.edgeweir_defense and not ctx.edgeweir_defense and not is_local and not acme and not ctx.guard_id and not exempt
+      and not store.trusted_proxy(site, var.remote_addr) and not ngx.is_subrequest
+      and not ngx.req.is_internal() and not _M.platform_allowed(site, var.remote_addr) then
+    ctx.edgeweir_defense = true
+    defend = require("edgeweir.defense").visit(site.id, host, original_path, ngx.req.get_method(), var.remote_addr, ngx.time())
+    local accept = var.http_accept or ""
+    defend = defend and accept:find("text/html", 1, true) and not (var.content_type or ""):find("application/grpc", 1, true)
+  end
   local under_attack = pctx and pctx.under_attack
-  if (site._guard or under_attack == true) and not exempt and not ext_allowed and not is_local and not acme then
+  if (defend or site._guard or under_attack == true) and not exempt and (defend or not ext_allowed) and not is_local and not acme then
     local cc_level = policy.cc_level(pctx, site._cc and cc_on and cc.level(site, original_path) or 0)
     local level, kind = challenge.required(site, cc_level, under_attack)
+    if defend and level < challenge.LEVELS.js then level, kind = challenge.LEVELS.js, "js" end
     local glevel, gkind = _M.greylist_level(grey, exempt, 0, nil)
     local pass = (level > 0 or glevel > 0) and challenge.pass_level(site) or 0
     -- Verified crawlers skip Under Attack and CC challenges (the site's
@@ -813,8 +866,14 @@ local function proceed()
   end
   local site = ctx.edgeweir_site
   if site and site.waf and ngx.var.edgeweir_local ~= "1" then
-    return waf.enter(site)
+    if waf.mode(site, ctx.edgeweir_policy) then
+      if ctx.stream_location and not waf.location(site.waf) then
+        return deny(503, "waf-unavailable", "WAF unavailable")
+      end
+      return waf.enter(site)
+    end
   end
+  if ctx.stream_location then return stream.enter() end
   if aicrawl.rewrites() and not ctx.edgeweir_body_tier then
     ngx.var.edgeweir_ctx_ref = waf.stash_ctx(ctx)
     return ngx.exec("@edgeweir_aicrawl")
@@ -1253,7 +1312,7 @@ function _M.header_filter(waf_location)
       if not ok then ngx.log(ngx.ERR, "edgeweir: response policy failed site=", site.id); ngx.status = 503 end
     end
     -- Pay per crawl and the managed robots.txt (ai-crawlers-v1).
-    if site._ai and not ngx.is_subrequest then
+    if site._ai and not ngx.ctx.stream_location and not ngx.is_subrequest then
       local aok, err = pcall(aicrawl.header_filter, site)
       if not aok then ngx.log(ngx.ERR, "edgeweir: AI crawl response failed site=", site.id, ": ", err) end
     end
@@ -1265,7 +1324,9 @@ function _M.header_filter(waf_location)
       ext.header_filter(site)
     end
     -- The gRPC location compresses nothing.
-    if not ngx.ctx.edgeweir_grpc then
+    if ngx.ctx.stream_location then
+      ngx.ctx.stream_header = var.request_time
+    elseif not ngx.ctx.edgeweir_grpc then
       compress.header_filter(site)
     end
   end
@@ -1276,6 +1337,12 @@ end
 -- (edgeweir.aicrawl: pay per crawl's 402, the managed robots.txt), and
 -- node extensions' body filters (edgeweir.ext).
 function _M.body_filter()
+  local ctx = ngx.ctx
+  if ctx.stream_location then
+    if not ctx.stream_first and ngx.arg[1] and #ngx.arg[1] > 0 then ctx.stream_first = ngx.var.request_time end
+    if ngx.arg[2] then ctx.stream_eof = true end
+    return errorpages.body_filter()
+  end
   if aicrawl.filtering() then return aicrawl.body_filter() end
   errorpages.body_filter()
   return ext.body_filter()

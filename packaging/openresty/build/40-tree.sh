@@ -122,6 +122,9 @@ python3 /build/tests/waf-native.py "$nginx" "$prefix/modules/ngx_http_modsecurit
   --crs-dir "$share/crs" --unicode-map "$share/modsecurity/unicode.mapping"
 python3 /build/tests/waf-range.py "$nginx" "$prefix/modules/ngx_http_modsecurity_module.so"
 "$prefix/bin/resty" -e '
+  local ffi = require("ffi")
+  ffi.cdef[[int edgeweir_client_hello_extensions(void *, const unsigned char **, size_t *);]]
+  assert(ffi.C.edgeweir_client_hello_extensions)
   local version = require("resty.openssl.version")
   assert(version.version_text:find("'"$(ver openssl)"'", 1, true), version.version_text)
   local hmac = require("resty.openssl.hmac").new("key", "sha256")

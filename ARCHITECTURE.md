@@ -196,7 +196,7 @@ token 用过即失效，重复注册返回 `permission_denied`（或 `unauthenti
 | 挑战类型、CC 最高级别不是 `cookie302` / `js` / `pow` / `captcha`；通行凭证有效期、PoW 难度、CC 窗口、封禁时长等数值越界（任一站点，含停用站点）；挑战密钥 id 非法、重复、角色未知、同一角色多把或没有 `current` | 整个配置拒绝（数值为 0 取默认值，§3.14） |
 | `challenge` 动作不在 `waf-custom` 阶段或类型未知；非 `challenge` 动作带 `challenge` 字段 | 整个配置拒绝 |
 | 压缩类型不是小写的 `type/subtype`；Brotli 级别超过 11、Zstandard 级别超过 19（0 取默认值 6、3） | 整个配置拒绝 |
-| `Site.waf`（任一站点，含停用站点）：模式不是 `detect` / `block`，paranoia level 不在 1–4，异常分数阈值不在 1–1000，请求体检查上限超过 128 MiB，排除的规则超过 200 条、不在 900000–999999 或未排序去重 | 整个配置拒绝 |
+| `Site.waf`（含停用站点）的模式、等级、阈值、正文上限或排除项越界，排除结构规则，分类目录版本、分类名、档位或必需能力不符，分类未排序去重（§3.18） | 整个配置拒绝 |
 | 已发布站点使用本节点 OpenResty 没有的模块（Brotli、Zstandard、OWASP CRS：`brotli-v1`、`zstd-v1`、`modsecurity-v1`） | 整个配置拒绝，消息写明站点与缺少的能力 |
 | 站点错误页（任一站点，含停用站点）：状态码不是 403 / 429 / 502 / 503 / 504、同一状态码出现两次、模板为空或超过 65536 字节；平台错误页超过 65536 字节 | 整个配置拒绝（没有模板时忽略 `intercept_origin_errors`） |
 | 离线 Host 的原因不是 `disabled` | 整个配置拒绝 |
@@ -730,7 +730,10 @@ table inet edgeweir {
   - `js` / `pow` / `captcha`：403 挑战页，`X-Edgeweir-Challenge: <类型>`（高难度 PoW 为 `pow`）、`Cache-Control: no-store, private`、`Content-Security-Policy: default-src 'none'; script-src 'nonce-<n>'; style-src 'nonce-<n>'; img-src data:; connect-src 'self'; worker-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`（每个响应一个 nonce）、`X-Content-Type-Options: nosniff`；HEAD 只有头。页面自包含（内联样式与脚本、`data:` 图片），按 `Accept-Language` 选中文或英文（q 值最高者，其次英文），`prefers-reduced-motion` 时进度条不动画。
 - **页面**：`js` 用 WebCrypto 计算 `sha256(挑战参数)` 的十六进制，明文 HTTP（非安全上下文，没有 WebCrypto）时用页面内置的 SHA-256；`pow` 用 `/.edgeweir/challenge/worker.js` 的 Web Worker 找 `n`，使 `sha256(挑战参数 ":" n)` 的前导零位数达到难度（Worker 用同步的 SHA-256 并复用参数前缀的中间状态；Worker 不可用时在页面上分片计算）；`captcha` 是图片与输入框，无脚本也能提交，另有「改用计算验证」按钮（带 `alt=pow` 提交到 verify，换成 4 级的高难度 PoW）。三者都自动或手动 POST 到 verify。
 - **挑战参数**：`<kid>.<b64url(站点|类型|级别|网段|UA 哈希|签发|到期|nonce|难度|答案)>.<b64url(HMAC-SHA256(密钥, "c1.<kid>.<载荷>"))>`，有效 5 分钟；验证码答案字段为 `HMAC(密钥, "a|<nonce>|<答案大写>")` 的前 32 个十六进制字符，任一持有密钥的节点都能验证。
-- **verify**（`POST /.edgeweir/challenge/verify`，字段 `t`、`a`、`r`，请求体 ≤ 4 KiB）：签名、站点、网段、UA 哈希、到期都符合后在 `edgeweir_challenge` 以 `safe_add` 记录 nonce 直到到期（同一挑战只兑换一次；字典满时先清理过期项，仍写不下则放行并计入 `nonce_overflow`：参数绑定网段与 UA，重放得到的与凭证本身相同）。答案正确：303 到 `r`（只接受以单个 `/` 开头、不含反斜杠与空白、不在保留前缀下的本站路径，否则 `/`），`Set-Cookie` 凭证（级别取参数级别与已有凭证的较大者）；答案错误：新的挑战页（403）并提示；参数无效、过期或已兑换：303 到 `r`，由原页面重新挑战。这些失败计入网站的挑战失败封禁，挑战页可用网站的标题与提示（§3.30）。
+- **本地交互验证**使用 `challenge-v4`。站点、平台策略、CC 和规则共用第 4 级。配置 `ChallengeProvider.kind=builtin` 时字段 9 `builtin_kind` 为 `slider`、`click` 或 `rotate`，字段 10 `alternative` 为 `image` 或 `pow_high`，字段 2–8 留空。原内置图片省略整个 provider。节点随 agent 安装 `lua/edgeweir/puzzle.lua`，集群全部支持后才能启用。回退时先恢复图片或旧服务商并确认修订已应用，再回退程序。
+- **素材和资源上限**。题图由本仓 `internal/captcha` 绘制，沿用自有 5×7 字符点阵，波纹拼图与不对称房屋图形均为本仓原创，随代码按 AGPL-3.0-only 分发。无需系统字体、外部图片、客户 URL 或网络。agent 的 Unix socket `POST /v1/challenge/puzzle` 每次生成一题，最多两题并发，无等待队列和题库缓存。滑块背景和拼块共 48,384 像素，点选 46,656，旋转 36,864。超载或超时使用配置的同级备用方式，图片池也不可用时提示重试。图片仍可切换至高难度 PoW。
+- **答案和策略**。新题有效 120 秒。滑块用 0–1000 的水平行程，点选按九宫格顺序提交三个不同位置的中心坐标，旋转用 0–359 度的最短圆周距离。仅提交最终选择。Go 以 HKDF-SHA256 从挑战密钥派生独立密钥，使用 AES-256-GCM 随机 nonce 封装定长目标和容差，密文放在签名挑战参数的答案字段。认证上下文包含密钥 ID、网站、主机、级别、题型与策略版本、备用方式、难度、网段、UA、时间和随机标识。换节点可验题。轮换期间保留前一把密钥，切换题型使旧题失效，已签发的通行凭证沿用原有效期。
+- **兑换**使用 `POST /.edgeweir/challenge/verify`，字段 `t`、`a`、`r`，请求体上限 16 KiB。校验签名、来源与绑定后用 `edgeweir_challenge:safe_add` 原子消费 nonce，换题和切换备用也消费。字典满时清理过期项，仍无法记录则拒绝并计入 `nonce_overflow`。一次性范围限同一节点的共享字典生命周期，独立节点和冷重启没有共享已用记录。成功 303 到本站合法路径并签发凭证，答错返回 403 新题。交互题过期或已用返回 409 和手动重试入口。仅确认答错进入封禁计数（§3.30）。`challenge_outcomes` 按题型累计签发、通过、失败、过期、重交、设备不支持、过载、错误、切换和成功耗时总和（`solve_ms`）。
 - **通行凭证**：`__ew_pass=v1.<kid>.<b64url(站点|级别|网段|UA 哈希|签发|到期)>.<b64url(HMAC-SHA256(密钥, "v1.<kid>.<载荷>"))>; Path=/; Max-Age=<有效期>; HttpOnly; SameSite=Lax`，HTTPS 加 `Secure`。网段为 `4:a.b.c`（IPv4 /24，IPv4 映射地址按 IPv4）或 `6:<前 64 位十六进制>`，UA 哈希为 `sha256(User-Agent)` 的前 16 个十六进制字符。验证：kid 属于已装入的密钥、签名、站点、未到期、网段、UA 哈希。每个 worker 按 cookie 值缓存验证过的凭证（最多 1 分钟），网段与 UA 哈希也按地址和 UA 缓存，持有凭证的请求不计算 HMAC。
 - **保留前缀**：`/.edgeweir/challenge/verify`（其他方法 405）、`/.edgeweir/challenge/worker.js`（GET/HEAD，缓存 1 小时），前缀下其他路径 404 `not-found`；所有站点都保留，在规则之前应答，永不回源。
 
@@ -743,6 +746,21 @@ table inet edgeweir {
 - **单 IP**：客户端（IPv4 地址或 IPv6 /64）的滑动窗口计数超过 `ip_qps × W` 时，经 `bans.add_auto` 写入站点范围的本机自动封禁（原因 `cc_ip_rate`，指标 `ip_qps`），同一地址在封禁期内只封一次（`b|<站点>|<地址>`，TTL 为封禁时长），本次请求返回 403 `ip-banned`。allow 规则、平台 allow 名单或网站的本站放行名单（§3.29）命中的请求不触发。控制台解封该封禁后（§3.12），`cc.lifted` 删除这个标记以及该地址当前与上一窗口的计数：地址重新计数，再次超过限额时再次封禁并上报；不保留封禁前的计数，否则在窗口内解封时解封后的第一个请求就会再次封禁。
 - **事件**：站点级变化（`site_level`，升级时指标为触发条件，降级为 `cooldown`）、路径级变化（`path_level`）、自动封禁（`ip_banned`）排入队列（最多 10000 条，满了丢弃最旧的并计数），带当时的 Top IP 与 Top 路径（各 ≤ 10，近似值），agent 上报（§2.9）。
 - **状态**：级别、跟踪与升级路径、Top 地址在 reload 和阈值变更后保留；nginx 重启后计数、级别与未上报事件丢失。站点关闭 CC（或被删除）后，下一次求值（1 秒内）清除它的级别、跟踪与升级路径和 Top 地址，重新开启时从 `normal` 开始；窗口计数在 2W + 2 秒后自行过期，已写入的自动封禁按各自时长到期。
+
+<a id="ja3"></a>
+### JA3
+
+按 [Salesforce JA3](https://github.com/salesforce/ja3)（BSD-3-Clause）的公开格式独立实现。仅在站点 `collect_ja3` 为真时从 ClientHello 的 legacy_version、原序密码套件、扩展编号、支持组和点格式计算小写 MD5。16 位列表剔除 GREASE，空列表保留分隔符。该摘要只能辅助分类，不能用于认证。握手回调只在连接上下文留下站点 ID 和摘要，不落盘原始握手或拼接串。
+
+| 请求 | 采集开启时的行为 |
+| --- | --- |
+| 本机 TLS 1.2 / 1.3，HTTP/1.1、HTTP/2 | 完整时为 `present`。恢复会话取本次 ClientHello，同一站点的多个流共享结果 |
+| TLS 透传或附带 PROXY 协议 | 使用到达本机的 ClientHello。上游另建 TLS 连接时只能观测上游的指纹 |
+| 明文 HTTP，包括上游终止 TLS 后的明文段 | `notApplicable` |
+| HTTP/3、缺少原生采集接口 | `unsupported` |
+| 数据不完整、连接属于另一站点、未采集的存量连接 | `incomplete` |
+
+关闭采集为 `disabled`。只有有效值才能命中引用 `tls.ja3` 的条件（含否定）或进入对应限速桶。站点规则、平台规则、缓存条件和限速键要求 `ja3-v1`。独立开启的 `log_ja3` 只影响采样行，`aggregate_ja3` 按站点和分钟统计各状态。每 worker 每分钟最多保留 128 个站点摘要，每站点用 Space-Saving 保留 64 个候选，合并后最多上报 50 个。状态计数独立于候选淘汰，受共享字典容量和上报可用性限制。
 
 ### 3.16 JA4
 
@@ -765,7 +783,22 @@ table inet edgeweir {
 
 ### 3.18 OWASP CRS（ModSecurity）
 
-站点的 `Site.waf` 设置模式（`detect` 只记录，`block` 超过阈值时拦截）、paranoia level（1–4）、入站异常分数阈值（1–1000，CRS 默认 5）、排除的规则 id 和请求体检查上限（字节，0 不检查请求体）。规则来自 edgeweir-openresty-modsecurity 包里的 OWASP CRS 4.29.0（`/usr/share/edgeweir-openresty/crs`），运行时不下载。
+站点的 `Site.waf` 设置模式（`detect` 只记录，`block` 达到阈值时拦截）、paranoia level（1–4）、入站异常分数阈值（1–1000，CRS 默认 5）、排除的规则 id 和请求体检查上限（字节，0 不检查请求体）。规则来自 edgeweir-openresty-modsecurity 包里的 OWASP CRS 4.29.0（`/usr/share/edgeweir-openresty/crs`），运行时不下载。
+
+**按分类覆盖**。可选的 `SiteWaf.category_policy`（字段 7）使用目录 `crs-4.29.0-v1`。每条入站检测规则只有一个主分类，分别为 `protocol`、`scanner`、`lfi`、`rfi`、`rce`（含 PHP 和 Java）、`generic`、`xss`、`sqli`、`session`。初始化、解析错误、等级跳转、辅助规则、评分汇总和阻断评估不开放覆盖。站点级及路径、目标例外均不能移除受保护规则。
+
+| 覆盖 | 检测范围 | 对站点阻断分的贡献 |
+|---|---|---|
+| 省略该分类 | 沿用站点 PL1–4 | 原值 |
+| `observe` | 沿用站点 PL1–4 | 单独累计原分，不计入阻断分 |
+| `standard` | PL1 | 原值 |
+| `strict` | PL1 和 PL2 | 原值，站点 PL1 也计入该类的 PL2 增量 |
+
+`overrides` 按分类名 ASCII 升序排列，同一分类只能出现一次。清空时控制面省略整个字段。带覆盖的配置必须声明 `modsecurity-v1`、`waf-categories-crs-4-29-0-v1`，使用观察还须声明 `waf-observe-crs-4-29-0-v1`。节点探测打包的 ModSecurity 3.0.19、连接器日志变量、CRS 文件摘要、转换后的规则及 Lua 目录，只在全部通过时上报分类能力。单独的 `modsecurity-v1` 仍可运行原配置。
+
+分类和例外随同一份 ModSecurity 文件经预检后重载。每个事务在初始化后复制本站等级和各 PL 计分目标。只替换涉及分类的等级判断变量和入站分数写入目标，保留链、原 ID、目标、权重和 949 评估。观察写入独立的事务变量，严格把 PL2 增量写到站点一定会统计的 PL1 桶。其余类别和站点保持原阈值与等级。每个启用覆盖的站点一条选择规则，最多 512 条（72100–72611），每类至多三条固定规则（72000–72008、72010–72027）。最后一个覆盖清除后重新加载原始 CRS。降级前应清空覆盖，核对各节点已应用的修订、拦截和例外，再换回旧程序。
+
+分类统计读取连接器完整的匹配 ID 流，内部观察标记在进入原有日志前滤掉。控制 socket 的 `POST /v1/stats/drain` 和节点的 `WAF minute` 日志按站点和分钟给出各分类的 `hits`、`observed`、`scored`（同一请求每类各计一次）及按已记录规则权重累加的 `observed_score`、`blocking_score`。仅检测时仍计分。`waf_blocked` 按引擎实际干预计请求，每个请求最多一次。统计不受访问日志采样率和 16 个 ID 截断影响，沿用共享字典的容量与过期限制。节点协议仍上报规则 Top-K 和拦截原因。
 
 - **只在需要时加载**：没有站点运行 CRS 时 `nginx.conf` 不加载 ModSecurity 模块，也没有任何 ModSecurity 指令。有站点运行时，`nginx.conf` 在 main 层 `load_module`，在 http 层读入 agent 生成的 ModSecurity 配置一次（CRS 解析一次，所有位置共用），`modsecurity` 默认关闭；每个边缘 `server` 为用到的每个请求体上限加一个命名位置 `@edgeweir_waf_<上限>`，只在那里 `modsecurity on`，位置里设置该上限（`SecRequestBodyLimit`；上限为 0 时 `SecRequestBodyAccess Off`，请求体既不解析也不交给规则，phase 2 的规则照常检查请求行、查询参数和请求头，见 §5.1 的补丁），其余代理与缓存指令和 `location /` 相同。不运行 CRS 的站点从不进入这些位置，只多执行几个检查 ModSecurity 是否开启的 nginx 阶段处理函数。
 - **请求流程**：边缘层 access 阶段照常做完封禁、规则、挑战、CC 与缓存键，然后把运行 CRS 的站点的请求 `ngx.exec` 到对应位置，请求头 `X-Edgeweir-Waf: <站点>;<模式>;<paranoia>;<阈值>` 带上站点设置（客户端带来的 `X-Edgeweir-*` 已先被删除）。ModSecurity 在该位置的 rewrite 与 preaccess 阶段检查请求行、请求头和请求体，早于缓存查找，所以缓存命中的请求同样被检查。内部跳转会清空 `ngx.ctx`：请求上下文先存进 worker 内的表，`$edgeweir_ctx_ref` 记下引用，在 CRS 位置的 access、header filter 和 log 阶段取回（被拦截的请求到不了 access 阶段）；取回后删除 `X-Edgeweir-Waf`，回源层也清空它，源站看不到。
@@ -959,7 +992,7 @@ proto v0.29.0，设计见控制台仓库的 ADR-0040。只有用到的字段出�
 - **请求体字段**（`edgeweir.body`，移植自控制台的 `body.ts`，共享向量 `test/lua/body_vectors.json`）：站点表解码时，网站规则或全局规则引用了请求体字段或函数的网站标记 `site._body`，引用爬虫字段的标记 `site._bots`；只有这些网站的请求值表带元表，字段在表达式真正求值时才计算（`and` / `or` 短路后不读），状态由请求值表的副本共享，请求体只读一次，每种解析（表单、multipart、JSON）按 Content-Type 只做一次。`size` 是 `Content-Length`（没有时 -1），不读请求体。读取条件：有 `Content-Length` 且不超过 N（`rules_body_limit`，0 为 65536）时 `ngx.req.read_body()`，在内存里用 `get_body_data()`，写入临时文件（超过 `client_body_buffer_size`）时读 `get_body_file()`；HTTP/1.x 既没有 `Content-Length` 也没有 `Transfer-Encoding` 时没有请求体（空串、不截断）；其余（超过 N、分块编码、HTTP/2 与 HTTP/3 没有 `Content-Length`，含 GET）截断、不读；WebSocket 升级与转发 gRPC 的网站的 gRPC 请求一律截断、不读；读取失败视为截断。截断时 `raw`、`filenames`、`form_value`、`json_value` 都是空串。`form_value`、`json_value` 的结果与字段一样不受值表达式 8192 字节上限约束。读过的请求体照常回源；运行 CRS 的网站随后 `ngx.exec` 到 CRS 位置，ModSecurity 检查同一份已读的请求体（CRS 的请求体上限与 N 无关）。
 - **CRS 按路径**（`edgeweir.waf`）：config 规则的 `crs` 后命中者覆盖前者：`off` 时不进入 CRS 位置，`detect` / `block` 替换 `X-Edgeweir-Waf` 中的模式；`skip` 的 `crs` 同样不进入；没有 CRS 的网站忽略两者。排除条目由 configir 按内容（网站 ID、路径、精确与否、规则 ID、目标）算出令牌（SHA-256 的前 16 个十六进制字符），同时写进 ModSecurity 配置与站点表（站点表只有路径、精确与否和令牌）。进入 CRS 位置前，Lua 用客户端的规范化路径（`ngx.ctx.edgeweir_original_path`：改写之前、签名 URL 去签名之后的 `$uri`）匹配条目（精确相等或字节前缀，空路径匹配全部；原始路径有歧义或含 `//` 时不匹配任何条目，见 `edgeweir.uripath`），把命中条目的令牌写进 `X-Edgeweir-Waf-Ex: ,<令牌>,<令牌>,`；生成的规则（id 20000 起，排在网站排除规则之后、CRS 之前）在 phase 1 以 `@contains ,<令牌>,` 选择条目，执行 `ctl:ruleRemoveById=<id>`，有目标时对每个规则 × 目标执行 `ctl:ruleRemoveTargetById=<id>;<目标>`。路径不交给 ModSecurity 判断：`REQUEST_FILENAME` 不做规范化，`/a/../b` 能骗过前缀匹配。条目改变而 nginx 尚未 reload 时，令牌对不上的条目暂不生效，不会套到别的路径上。`waf.access()` 在 CRS 位置交给回源层之前删除两个头，回源层也清空它们。
 - **已验证爬虫**（`edgeweir.bots`）：User-Agent 含（ASCII 不区分大小写）`googlebot`、`storebot-google`、`google-inspectiontool`、`googleother`、`google-cloudvertexbot`（`googlebot`：`googlebot.com`、`google.com`、`googleusercontent.com`），`bingbot`（`search.msn.com`），`baiduspider`（`baidu.com`、`baidu.jp`），`yandex`（`yandexbot`：`yandex.ru`、`yandex.net`、`yandex.com`），`applebot`（`applebot.apple.com`）时声称该爬虫（按此顺序取第一个）。校验：lua-resty-dns 用节点解析器（`edgeweir.dns` 的 nameserver，单次 1000 ms，至多 2 次）对 `ip.src`（IPv4 映射地址按 IPv4）做 PTR 查询，前 3 个 PTR 名（小写、去掉末尾的点）中等于或以 `.` + 域名结尾的，查其 A（IPv4 访客）或 AAAA（IPv6 访客）记录，按地址比较含 `ip.src` 即通过。结果按（地址、爬虫）缓存在 `lua_shared_dict edgeweir_bots`（4 MiB）：通过 24 小时，未通过 1 小时（含 NXDOMAIN），超时或解析错误 60 秒；某地址正在查询（`f|<地址>`，10 秒）时其他请求视为未验证、不等待。`http.request.bot.verified` / `http.request.bot.name` 只在求值时校验，每个请求一次（`ngx.ctx.edgeweir_bot`）。开启 `allow_verified_bots` 的网站：Under Attack（网站与全局）与 CC 要求挑战、请求的凭证不够时才校验，通过则跳过挑战；`challenge` 规则与 CC 单 IP 封禁不受影响。
-- **挑战补充**（`edgeweir.challenge`）：网站的标题与提示按页面语言取 `challenge_text` 的中文或英文值（空的用内置文案），HTML 转义；标题用于 `<title>` 与页面标题（`js` / `pow` / `captcha` 页都是），提示是标题下的一段。`POST /.edgeweir/challenge/verify` 的失败（答案错误、参数无效、过期或已兑换）按（网站、客户端网络：IPv4 地址、IPv6 /64）在 `edgeweir_challenge` 计数（`f|<网站>|<网络>`，从第一次失败起 600 秒）；达到 `failure_threshold` 时经 `bans.add_auto` 写入网站范围的封禁（`failure_ban_seconds`，原因与指标 `challenge_failures`，观测值为次数，阈值，窗口 600），计数清零。平台放行名单、本站放行名单、可信代理与本地监听的请求不计数。
+- **挑战补充**（`edgeweir.challenge`）：网站的标题与提示按页面语言取 `challenge_text` 的中文或英文值（空的用内置文案），HTML 转义；标题用于 `<title>` 与页面标题（`js` / `pow` / `captcha` 页都是），提示是标题下的一段。`POST /.edgeweir/challenge/verify` 的错误答案按（网站、客户端网络：IPv4 地址、IPv6 /64）在 `edgeweir_challenge` 计数（`f|<网站>|<网络>`，从第一次失败起 600 秒）；达到 `failure_threshold` 时经 `bans.add_auto` 写入网站范围的封禁（`failure_ban_seconds`，原因与指标 `challenge_failures`，观测值为次数，阈值，窗口 600），计数清零。平台放行名单、本站放行名单、可信代理与本地监听的请求不计数。
 - **封禁**：本机封禁除 /32、/64 外可以是规则要求的 IPv4 /16–/32、IPv6 /48–/64 网络（`#lop|<范围>` 标记、`#lol|<范围>|<族>/<长度>` 记下长度，查找时一并尝试，§3.12）；`bans.release` 接受这些网络；上报的 `AutoBan.cidr` 是该网络，`AutoBan.rule_id` 是规则。agent 只接受带规则 ID 的记录持有这类网络（`internal/agent/bans.go`）。
 
 ### 3.31 访问日志字段、拦截原因、实时查看与统计维度（`access-logs-v2`、`stats-dims-v1`、`origin-stats-v1`）

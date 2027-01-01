@@ -16,8 +16,9 @@ import (
 // to, its origins, timeouts, IP lists and limits come from the layer-4
 // table in lua_shared_dict edgeweir_l4 (hot update, edgeweir.l4).
 type l4Server struct {
-	Protocol string
-	Port     uint32
+	BufferedUDP bool
+	Protocol    string
+	Port        uint32
 	// PortEnd is the last port of a range (0: Port alone); Ports counts
 	// them and ReusePort tells whether every worker has its own sockets.
 	PortEnd   uint32
@@ -65,7 +66,7 @@ func l4Servers(p Params, plan *configir.Plan) ([]l4Server, error) {
 		case a.ProxyProtocolVersion > 2 || (a.Protocol == configir.L4UDP && (a.AcceptProxyProtocol || a.ProxyProtocolVersion > 0)):
 			return nil, fmt.Errorf("layer-4 application %q: invalid PROXY protocol settings", a.ID)
 		}
-		s := l4Server{Protocol: a.Protocol, Port: a.Port, PortEnd: a.PortEnd, Ports: a.LastPort() - a.Port + 1, Accept: a.AcceptProxyProtocol, Relay: a.Relay(), TLS: a.TLS()}
+		s := l4Server{BufferedUDP: a.Protocol == configir.L4UDP && (a.Bandwidth != nil || a.Hop != nil), Protocol: a.Protocol, Port: a.Port, PortEnd: a.PortEnd, Ports: a.LastPort() - a.Port + 1, Accept: a.AcceptProxyProtocol, Relay: a.Relay(), TLS: a.TLS()}
 		// udp needs reuseport so that the datagrams of a client stay in one
 		// session (one worker). TCP ranges share one socket per port among
 		// the workers: with reuseport every worker would hold one per port.

@@ -18,15 +18,24 @@
 | 访问策略 | IP / GeoIP 名单、分阶段规则（表达式函数、动态重定向与改写、查询串编辑、批量重定向、Origin 规则与源站组、按请求覆盖站点设置、压缩规则）、WAF（封禁、自定义应答、断开连接、跳过后续检查，可按表单、multipart 与 JSON 字段判断）、限速（超额可封禁）、请求 / 响应变换，均热更新；秒级动态封禁与灰名单（挑战或限速），平台封禁与每 IP 连接数 / 新建速率限制可经 nftables 在内核执行 |
 | OWASP CRS | 按站点的托管规则（ModSecurity v3 + CRS 4.29.0）：仅检测 / 拦截（规则可按请求切换或关闭）、paranoia level、异常分数阈值、排除规则（整站或按路径，可只排除某些参数、Cookie、请求头）、请求体检查上限；缓存命中同样检查，未启用的站点不经过 ModSecurity |
 | API 安全 | 被动端点发现、OpenAPI 请求校验、静态公钥 JWT、HTTP GraphQL AST 限制；观察 / 执行与单项例外；JWT 范围绕过缓存 |
-| 挑战与 CC 防护 | 四级挑战（Cookie 跳转、JS、工作量证明、图片验证码）、签名通行凭证、网站自定义挑战页文案、挑战失败封禁、已验证的搜索引擎爬虫免挑战、节点本地分级 CC、JA4 指纹 |
+| 挑战与 CC 防护 | 四级挑战（Cookie 跳转、JS、工作量证明、交互验证），支持内置图片、滑块拼合、文字顺序点选、图片旋转、托管挑战与第三方验证，签名通行凭证、网站自定义挑战页文案、连续答错封禁、已验证的搜索引擎爬虫免挑战、节点本地分级 CC、按需采集的 [JA3](ARCHITECTURE.md#ja3) 和 JA4 指纹 |
 | 缓存与回源 | `Host` 路由、`proxy_cache`、表达式条件的缓存规则与浏览器 TTL、源站池负载均衡、HTTP/2 回源与端到端 gRPC、被动与主动健康检查、会话保持（签名 cookie）、清缓存（URL、前缀、Host、站点、Cache-Tag）、预热（URL 与 sitemap，桌面与移动变体，HTTP 与 HTTPS） |
-| 四层转发 | TCP / UDP 端口转发到源站：权重、备用源站、被动健康检查与连接失败重试，连接与空闲超时，放行 / 拦截名单，每节点并发与每秒新建上限；向源站发送 PROXY protocol v1 / v2，监听可接受 PROXY protocol；增删端口 reload 时已有连接不断开，其余变更热更新；按分钟统计连接、拒绝、并发峰值与字节数 |
+| 流式传输 | `stream-policies-v1`，按绑定域名、有效路径和方法匹配，分别控制上传和响应缓冲，两跳代理支持 SSE 与 AI 生成 |
+| 四层转发 | TCP / UDP 端口段、权重、备用源站、被动健康检查、连接和空闲超时、TLS 卸载、PROXY v1/v2、IP 名单和每节点上限 |
+| 四层来源控制 | 同一应用所有端口按可信 IP 共用连接和新建额度。地区名单区分未知地址与查库失败。增强策略下接收 PROXY 需设置可信 CIDR |
+| 四层带宽与中继 | TCP 共享限速通过 stream Lua 施加背压，UDP 在本机按整报限额。节点证书认证单跳 TLS / QUIC DATAGRAM，后者单报上限 1150 B。节点按协议单独声明能力，使用前核对集群能力和应用回执 |
 | 错误页 | 403 / 429 / 502 / 503 / 504 使用站点模板或内置页（中英文），可拦截源站错误；未知、停用站点的平台页；`X-Request-Id` |
 | 统计与日志 | 按站点与四层应用按分钟统计（持久化、按序号续传）、Top URL / IP，国家、运营商（ASN）、来源域名、浏览器 / 操作系统 / 设备、HTTP 与 TLS 版本、拦截原因与挑战的有界维度；采样访问日志（默认关闭，带 UA、Referer、协议、国家、回源与拦截原因，可选查询串、请求头与直连对端地址，被拦截的请求可不受采样率限制地记录）；`edgeweir-node accesslog` 在节点上实时查看请求 |
 | 探针与主机指标 | 区域探针 `edgeweir-node probe`（不带 OpenResty）与节点兼任探针：按控制台给出的目标做 TCP、HTTP、HTTPS 探测，上报延迟与丢包；边缘监听的健康端点 `/.edgeweir/health`；心跳携带 CPU、负载、内存、出口带宽与活动连接数 |
 | GeoIP | 本地 MMDB 查询；正式发布的镜像和安装包内置 IPinfo Lite（国家、ASN） |
 | 配置可靠性 | 校验后应用、激活失败回退、last-known-good（LKG）持久化；控制台不可达时按 LKG 服务 |
 | 签名升级 | `supervise` 监督进程、本机固定发布源与信任锚、节点组试运行、失败自动回滚 |
+
+## 分层路径测量
+
+`tier-path-v1` 通过心跳接收 90 秒有效的有向探测目标。每 30 秒最多三个上层、总计 64 个目标，并发上限 8。上层使用分层 mTLS 端口的 TCP 建连时间，源站限当前配置中的测量目标并执行回源地址检查。具备服务证书的分层节点保留该监听端口，只有计划授权的下层可以取内容。
+
+心跳携带最近五分钟的 RTT 样本、抖动及探测失败率。超时不计算 RTT。访问日志的 `tier` 记录实际回答的上层与缓存状态，全部失败后记录 `origin`，本地缓存命中留空。断联后停止新增探测，继续使用上次应用的计划。
 
 ## 架构
 
@@ -108,18 +117,18 @@ EDGEWEIR_RESULT {"v":1,"step":"enroll","status":"enrolled","exit":0,"retry":fals
 | 下线 | 控制台的下线任务（`decommission-v1`）：节点回报后停止服务，删除身份、配置与缓存，此后（重启后也是）不再启动，直到重新注册；软件包保留 |
 | 仍需 SSH | 密钥丢失或证书在离线期间过期后的重新注册、修改本机参数（`/etc/default/edgeweir-node`、内核封禁的 drop-in）、卸载软件包 |
 
-edgeweir-openresty 1.31.1.1-7 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
+edgeweir-openresty 1.31.1.1-8 保留 NGINX 的 HTTP/2 修复（CVE-2026-123007、CVE-2026-123633）和 HTTP/3 修复（CVE-2026-121810），并配套 libmodsecurity 3.0.19 与 ModSecurity-nginx 1.0.6。逐个节点摘流，更新两个配套系统包并重启 `edgeweir-node` 服务，或用对应镜像重建容器。`edgeweir-node healthcheck`、WAF 放行与阻断、缓存及已启用协议的站点探测通过后再恢复流量。控制台自升级只更新 agent 和 Lua，原生包版本要求可用 `edgeweir-node version --runtime-requirements` 查看。[原生升级说明](packaging/openresty/UPGRADING.md)列出行为变化和回滚要求。
 
 ### deb / rpm
 
 系统要求：glibc 2.34 及以上（RHEL / Rocky / AlmaLinux 9、Debian 12、Ubuntu 22.04 及更新版本），amd64 或 arm64。OpenResty 由 agent 以子进程运行；若装有 OpenResty 官方包，停用其服务（`sudo systemctl disable --now openresty`）。
 
-发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-7_<架构>.deb` / `edgeweir-openresty-1.31.1.1-7.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
+发布物：`edgeweir-node_<版本>_<架构>.deb`（`amd64`、`arm64`）、`edgeweir-node-<版本>-1.<架构>.rpm`（`x86_64`、`aarch64`）、`edgeweir-openresty_1.31.1.1-8_<架构>.deb` / `edgeweir-openresty-1.31.1.1-8.<架构>.rpm`、同名的 `edgeweir-openresty-modsecurity` 包、`checksums.txt*`。安装前[验证发布物](#验证发布物)。
 
 ```sh
-sudo apt install ./edgeweir-openresty_1.31.1.1-7_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-7_amd64.deb \
+sudo apt install ./edgeweir-openresty_1.31.1.1-8_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-8_amd64.deb \
   ./edgeweir-node_<版本>_amd64.deb
-# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-7.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-7.x86_64.rpm \
+# 或 sudo dnf install ./edgeweir-openresty-1.31.1.1-8.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-8.x86_64.rpm \
 #      ./edgeweir-node-<版本>-1.x86_64.rpm
 sudo install -m 0600 /dev/stdin /root/edgeweir-token <<< '<token>'
 sudo edgeweir-node enroll --server https://console.example.com:8443 --token-file /root/edgeweir-token --ca-sha256 <sha256>
@@ -249,7 +258,7 @@ AWS EC2／Lightsail 的公网 IPv4 可能不在本机网卡上。节点识别 AW
 ## 命令行
 
 ```text
-EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--force | --if-not-enrolled]
+EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--lua-dir DIR] [--force | --if-not-enrolled]
 edgeweir-node enroll --server URL --token-file PATH --ca-sha256 HEX ...
 edgeweir-node run [--manage-nginx] [--state-dir DIR] [--nginx-bin BIN] [--nginx-prefix DIR]
                   [--lua-dir DIR] [--cache-dir DIR] [--control-socket PATH] [--default-port 80]
@@ -284,6 +293,7 @@ edgeweir-node version
 | `--token-file` | 无 | 一次性 token 文件（忽略首尾空白） |
 | `--token` | 无 | 一次性 token；出现在进程列表中，优先用 `EDGEWEIR_TOKEN` 或 `--token-file` |
 | `--server-name` | `--server` 的主机名 | 校验的 TLS 服务器名 |
+| `--lua-dir` | `/usr/share/edgeweir-node/lua` | `edgeweir/*.lua` 所在目录 |
 | `--state-dir` | `/var/lib/edgeweir-node` | 状态目录 |
 | `--force` | 关 | 替换已有身份（重新注册）；`run` 运行时拒绝，先停止节点（如 `systemctl stop edgeweir-node`） |
 | `--if-not-enrolled` | 关 | 已用 `--ca-sha256` 的控制台注册时直接成功（不需要 token，不发请求）；身份属于其他控制台时退出码 11。与 `--force` 互斥 |
@@ -424,6 +434,18 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 
 开发规范与 proto 生成流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
+### 流式传输检查
+
+在隔离的 Linux 环境设置 `NGINX_BIN` 为配套 OpenResty 可执行文件，`MODSECURITY_MODULE` 为配套模块路径。运行 `go test -tags streamtest -count=1 -v ./internal/render -run TestLiveStream`。测试渲染正式模板，在回环端口启动两个源站，安装站点表，对照十条带时间戳的事件、慢上传、正文拦截、取消、超时、身份隔离和关闭后的请求。对照只关外层、只关内层、两层都关和清空后的普通代理。未指定模块时不测正文拦截。设置 `STREAM_LONG=1` 可另测 310 秒心跳流的请求数和收发字节。每分钟排空一次，分类统计可能延迟出现，按计费计数核对。
+
+同一环境运行 `go test -tags streamtest -count=1 -v ./internal/render -run '^TestStreamProtocols$'`，检查 HTTP/1.1、HTTP/2、HTTP/3、WebSocket、gRPC 尾部和 mTLS。需要 OpenSSL 和支持 HTTP/3 的 curl。可设置 `STREAM_CONFIG` 指向未加密的测试 NodeConfig protobuf，校验内容哈希并采用其中的策略。输入只含一个站点，精确绑定 `chat.test`，设置 `/stream` 按段前缀 GET、POST 仅关响应缓冲（空闲 15 秒），`/upload` 精确 PUT 关闭双向缓冲。两条都绕过缓存。测试使用回环源站。
+
+精确路径优先，其次最长按段前缀，匹配重写后的路径。关闭任一缓冲后绕过缓存，上传不缓冲的站点和规则需要精确的正文大小限制。流式模式和上传限额集合变更会重新渲染配置，旧工作进程按原排空期限结束。相邻回源读写的空闲时间为 15–3600 秒，建立连接、访客慢传和排空期限独立。节点不注入心跳。访问量在请求结束时按入口计一次，`info` 日志记录首头、首正文和结束原因。关闭策略前先检查旧缓存，必要时清理对应 URL。
+
+节点把上传正文限额写入专用代理位置。一个配置中，关闭请求缓冲的站点及适用配置规则合计最多 17 种正文大小上限，含不限大小。超过时节点拒绝渲染并保留原配置。部署前应统一限额。
+
+只要节点渲染了绕过缓存的流式位置，所有站点共用的 CRS 检查位置只向标准错误输出 `crit` 及以上级别的日志，避免 ModSecurity 的拒绝信息带出匹配正文。排查拦截时查看规则 ID 与判定统计。
+
 ## 原生扩展边车
 
 逐站回执、只读缓存、升级与恢复步骤见[节点验收与离线清退](docs/node-acceptance.md)。
@@ -504,3 +526,17 @@ gh attestation verify edgeweir-node_<版本>_linux_amd64.tar.gz --repo marvinli0
 ### 本机只读缓存
 
 `extensions-cache-only-v1` 依赖带请求级只读补丁的 edgeweir-openresty 1.31.1.1-7。Agent 启动时探测符号。先升级运行时和全部目标节点，核对控制台的节点能力与保护回执，再下发启用配置。停用扩展后保留匹配请求的拒绝约束，不要让不支持约束的节点接收旧页面流量。使用 `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` 验证新鲜命中、冷缓存和过期后台路径。
+
+## 华为云 OBS
+
+自定义 Lua 安装目录时，`enroll` 与 `run` 使用同一个 `--lua-dir`。加入已启用 OBS 的集群前须安装签名模块和配套回源脚本。
+
+`origin-obs-v1` 需要配套的 agent 和 OBS Lua 模块。仅直连桶的节点为 GET、HEAD 添加 [OBS 原生 Header 签名](https://support.huaweicloud.com/api-obs/obs_04_0010.html)。使用 HTTPS 校验区域桶域名，不做匿名探测，不跟随重定向。节点状态目录须保密，`credentials.json` 的 OBS 凭据使用本机 `obs.key`（0600）加密。降级前移除 OBS 源站并确认配置已应用。
+
+百分号转义仅解码一次，加号按字面值处理。拒绝空路径段、点路径段和非法转义。按 UTF-8 字节重新编码发送。仅允许 `versionId` 和六项 `response-*` 响应覆盖参数，按键排序，拒绝重复键和空值，移除访客签名参数。同组有多个候选且包含 OBS 时绕过缓存。
+
+### 跨节点联防
+
+`defense-v1` 使用独立的 8 MiB 共享内存和有界上报队列。在入口访问策略和灰名单限速之后、缓存查询之前按 5 秒精确计数，缓存命中计一次。预热、本地监听、内部重定向、子请求、挑战资源、ACME 与上层转发不参与。每站每桶最多 4096 个键，超限标记溢出，空桶也上报。维度缺失独立计数。队列满或过期丢弃完整报告，控制台按缺报处理。
+
+`GetDefense` 的新代次全量替换本站挑战，匹配 GET/HEAD HTML 请求，保留更严格的挑战。单 IP 处置复用 `GetBans`。各动作按绝对时间失效，断联不续期。回退前暂停策略并等待同步或到期。

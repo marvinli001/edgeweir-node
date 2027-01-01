@@ -96,7 +96,7 @@ func wait(t *testing.T, fn func() bool) {
 }
 func fixture(t *testing.T) (Options, *Client) {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "ew-up-")
+	root, err := os.MkdirTemp("", "ew-up-")
 	if err != nil {
 		t.Fatal(err)
 	}

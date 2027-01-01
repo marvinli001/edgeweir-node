@@ -54,9 +54,9 @@ func (a *Agent) tierFeatures() []string {
 		return nil
 	}
 	if id := a.channel.Identity(); id != nil && tierUpperCapable(id.Certificate) {
-		return []string{configir.FeatureTierUpper}
+		return []string{configir.FeatureTierUpper, pathFeature, configir.FeatureL4RelayTCP, configir.FeatureL4RelayUDP}
 	}
-	return nil
+	return []string{pathFeature}
 }
 
 // prepareTier writes the copies of the node certificate, key and CA that
@@ -86,6 +86,11 @@ func (a *Agent) prepareTier(plan *configir.Plan) error {
 			plan.Sites[i].Tier = nil
 		}
 		return nil
+	}
+	// Keep the mTLS port measurable between promotions. An empty client
+	// list still rejects all fetches until a validated plan names a lower.
+	if t.Lower && len(t.LatencyTargets) > 0 && tierUpperCapable(cert) {
+		t.Listen = true
 	}
 	if t.Listen && !tierUpperCapable(cert) {
 		// Lower tiers would refuse it: the console names only tier-upper-v1

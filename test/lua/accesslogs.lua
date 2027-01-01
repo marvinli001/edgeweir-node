@@ -173,7 +173,7 @@ local function request(req)
       start_time = function() return 0 end,
       http_version = function() return 1.1 end,
       read_body = function() end,
-      get_body_data = function() return nil end,
+      get_body_data = function() return req.post and "form" end,
       get_body_file = function() return nil end,
       get_post_args = function() return req.post or {} end,
     },
@@ -241,6 +241,21 @@ local function bucket(site_id)
     if b.site_id == site_id then return b end
   end
 end
+
+test("JA3 log and aggregate are independent; unavailable requests never enter Top-N", function()
+  local out = request({ host = "plain.test" })
+  local s = out.ctx.edgeweir_site
+  s.collect_ja3, s.aggregate_ja3 = true, true
+  log(out, {})
+  eq(accesslogs.drain()[1].ja3_state, nil)
+  s.log_ja3, s.aggregate_ja3 = true, false
+  log(out, {})
+  local line = accesslogs.drain()[1]
+  eq(line.ja3_state, "notApplicable"); eq(line.ja3, nil)
+  local b = bucket(s.id)
+  eq(b.ja3_states.notApplicable, 1); eq(b.top_ja3, nil)
+  s.collect_ja3, s.aggregate_ja3, s.log_ja3 = nil, nil, nil
+end)
 
 -- UA classification table -------------------------------------------------
 
@@ -1036,10 +1051,15 @@ test("dimension bounds: 250 countries, 64 candidates per worker and 50 reported 
     end
   end
   for _ = 1, 20 do top.log("dims", minute, "/", "192.0.2.1", dims("NZ", "64512", "heavy.test")) end
-  for i = 1, 200 do top.log("dims", minute, "/", "192.0.2.1", dims("NZ", tostring(65000 + i), "r" .. i .. ".test")) end
+  for i = 1, 200 do
+    local d = dims("NZ", tostring(65000 + i), "r" .. i .. ".test")
+    d.ja3 = string.format("%032x", i)
+    top.log("dims", minute, "/", "192.0.2.1", d)
+  end
   top.flush(minute + 60)
   local raw = top.drain(minute + 60)
   eq(#raw, 1)
+  eq(size(raw[1].ja3), top.DIM_CAPACITY)
   eq(size(raw[1].asns), top.DIM_CAPACITY, "Space-Saving candidates per worker")
   eq(size(raw[1].referers), top.DIM_CAPACITY)
   assert(size(raw[1].asn_names) <= top.DIM_CAPACITY, "names of evicted networks go")
@@ -1053,6 +1073,7 @@ test("dimension bounds: 250 countries, 64 candidates per worker and 50 reported 
   local b
   for _, x in ipairs(stats.drain(minute + 60)) do if x.site_id == "dims" then b = x end end
   assert(b, "no bucket")
+  eq(size(b.top_ja3), 50)
   eq(size(b.countries), stats.MAX_COUNTRIES, "at most 250 countries")
   eq(b.countries.NZ.requests, 225, "the heaviest first, summed across workers")
   eq(b.countries.zz, nil, "invalid countries dropped")

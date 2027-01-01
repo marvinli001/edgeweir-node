@@ -50,6 +50,7 @@ function _M.init(opts)
   if ok then
     pcall(errlog.set_filter_level, ngx.ERR)
   end
+  require("edgeweir.ja3")
   require("edgeweir.ja4")
   require("edgeweir.cc")
   require("edgeweir.challenge")

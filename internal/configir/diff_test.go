@@ -72,6 +72,33 @@ func TestApplyDiffUpsertAndRemove(t *testing.T) {
 	}
 }
 
+func TestDiffCombinedSiteAndL4Policies(t *testing.T) {
+	base := withHash(t, &nodev1.NodeConfig{Revision: 1, Sites: []*nodev1.Site{site("a", "a.test")}})
+	s := proto.CloneOf(base.Sites[0])
+	s.Waf = &nodev1.SiteWaf{CategoryPolicy: &nodev1.WafCategoryPolicy{CatalogVersion: "crs-4.29.0-v1", Overrides: []*nodev1.WafCategoryOverride{{Category: "xss", Mode: "observe"}}}}
+	s.Protection = &nodev1.SiteProtection{Interactive: &nodev1.ChallengeProvider{Kind: "builtin", BuiltinKind: "slider", Alternative: "image"}}
+	s.CollectJa3, s.LogJa3, s.AggregateJa3 = true, true, true
+	s.OriginPool.StreamPolicies = []*nodev1.StreamPolicy{{Host: "a.test", Path: "/events", BypassCache: true}}
+	s.OriginPool.Origins[0].Obs = &nodev1.ObsAuth{Bucket: "assets", Region: "cn-north-4", CredentialVersion: 2}
+	target := withHash(t, &nodev1.NodeConfig{
+		Revision: 2,
+		Sites:    []*nodev1.Site{s},
+		L4Apps: []*nodev1.L4App{{
+			Access:    &nodev1.L4Access{MaxConnections: 5},
+			Bandwidth: &nodev1.L4Bandwidth{UploadBytesPerSecond: 4096},
+			Relay:     &nodev1.L4Relay{Port: 9000, Peers: []*nodev1.L4RelayPeer{{Id: "upper"}}},
+		}},
+		TieredCache: &nodev1.TieredCache{LatencyTargets: []*nodev1.TierLatencyTarget{{UpperNodeId: "upper", PlanVersion: "v2"}}},
+	})
+	for _, next := range []*nodev1.NodeConfig{target, withHash(t, &nodev1.NodeConfig{Revision: 3, Sites: base.Sites})} {
+		got, err := ApplyDiff(base, Diff(base, next))
+		if err != nil || !proto.Equal(got, next) {
+			t.Fatalf("revision %d: %v, got %v, want %v", next.Revision, err, got, next)
+		}
+		base = got
+	}
+}
+
 func TestApplyDiffHashMismatch(t *testing.T) {
 	base := withHash(t, &nodev1.NodeConfig{Revision: 1, Sites: []*nodev1.Site{site("a", "a.test")}})
 	target := withHash(t, &nodev1.NodeConfig{Revision: 2, Sites: []*nodev1.Site{site("a", "a.test"), site("b", "b.test")}})

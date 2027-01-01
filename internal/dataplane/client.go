@@ -242,11 +242,15 @@ type MinuteStats struct {
 	CacheHits     uint64            `json:"cache_hits"`
 	CacheMisses   uint64            `json:"cache_misses"`
 	StatusCodes   map[string]uint64 `json:"status_codes"`
+	TopJA3        map[string]uint64 `json:"top_ja3"`
+	JA3States     map[string]uint64 `json:"ja3_states"`
 	TopURLs       map[string]uint64 `json:"top_urls"`
 	TopIPs        map[string]uint64 `json:"top_ips"`
 	// WAFRules counts the CRS rules that matched, by rule id (the heaviest
 	// 20 of the minute).
-	WAFRules map[string]uint64 `json:"waf_rules"`
+	WAFRules      map[string]uint64            `json:"waf_rules"`
+	WAFCategories map[string]map[string]uint64 `json:"waf_categories"`
+	WAFBlocked    uint64                       `json:"waf_blocked"`
 	// LoggedRules counts the matches of rules with the log action, by rule
 	// id (the heaviest 20 of the minute).
 	LoggedRules map[string]uint64 `json:"logged_rules"`

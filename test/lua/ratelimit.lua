@@ -16,6 +16,16 @@ assert(limited.status == 429 and limited.retry_after == 60)
 assert(rate.check(b._rate_limit_dict, "b", "site", "requests", action, "client") == nil)
 assert(rate.check(a._rate_limit_dict, "a", "platform", "requests", action, "client") == nil)
 
+local fp = { key = "tls.ja3", window_seconds = 60, limit = 1 }
+local digest = "ada70206e40642a3e4461f35503241d5"
+local before = #a._rate_limit_dict:get_keys(0)
+for _ = 1, 5 do
+  assert(not rate.check(a._rate_limit_dict, "a", "site", "fp", fp, nil))
+end
+assert(#a._rate_limit_dict:get_keys(0) == before)
+assert(not rate.check(a._rate_limit_dict, "a", "site", "fp", fp, digest))
+assert(rate.check(a._rate_limit_dict, "a", "site", "fp", fp, digest).status == 429)
+
 -- Re-decoding a site after a hot update keeps its shared counter state.
 local refreshed = { id = "a", origins = {}, domains = {} }
 store.prepare(refreshed)

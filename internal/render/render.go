@@ -439,7 +439,10 @@ type data struct {
 	Tier *tierData
 	// InTier marks the copy of data the tier listener's location renders
 	// edge_proxy with (tierEdge).
-	InTier bool
+	InTier        bool
+	StreamModes   []string
+	StreamUploads []uint64
+	StreamMode    string
 }
 
 // tierData is the tiered cache in nginx.conf: the tier layer towards the
@@ -539,6 +542,11 @@ func OriginClientKeyPath(prefix, id, fingerprint string) string {
 	return prefix + "/" + OriginClientDir + "/" + id + "-" + fingerprint[:16] + ".key"
 }
 
+func (d data) Streaming(mode string) data {
+	d.StreamMode = mode
+	return d
+}
+
 // originProxy is the data of one origin layer location (template
 // "origin_proxy"): P is the directive prefix (proxy or grpc), StatusRetry
 // whether 502, 503 and 504 responses are retried.
@@ -587,6 +595,7 @@ func sharedDicts(p Params, sites []configir.Site) ([]sharedDict, error) {
 		configir.DictBans:       p.BanDictMB,
 		configir.DictChallenge:  p.ChallengeDictMB,
 		configir.DictCC:         p.CCDictMB,
+		configir.DictDefense:    8,
 		configir.DictTags:       p.TagDictMB,
 		configir.DictPurgeRate:  1,
 		configir.DictAuth:       8,
@@ -1275,6 +1284,30 @@ func Render(p Params, plan *configir.Plan) ([]byte, error) {
 		ClientMaxBodySize:  clientMaxBodySize(plan.MaxRequestBody()),
 		BodyMax:            plan.MaxRequestBody(),
 		BodyTiers:          plan.BodyLimitTiers(),
+	}
+	for _, s := range plan.Sites {
+		for _, stream := range s.StreamPolicies {
+			if !stream.BypassCache {
+				continue
+			}
+			mode := "buffered"
+			if !stream.RequestBuffering {
+				mode = "upload"
+				if !stream.ResponseBuffering {
+					mode = "duplex"
+				}
+			} else if !stream.ResponseBuffering {
+				mode = "response"
+			}
+			if !slices.Contains(d.StreamModes, mode) {
+				d.StreamModes = append(d.StreamModes, mode)
+			}
+		}
+	}
+	slices.Sort(d.StreamModes)
+	d.StreamUploads = plan.StreamUploadLimits()
+	if len(d.StreamUploads) > configir.MaxBodyLimitTiers+1 {
+		return nil, errors.New("too many distinct streaming upload limits")
 	}
 	if modsecConf != "" {
 		d.WAFBodyLimits = plan.WAFBodyLimits()

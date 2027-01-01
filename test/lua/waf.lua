@@ -259,4 +259,25 @@ test("log rules with access_log write lines whatever the rate, at most 100 per s
   eq(#accesslogs.drain(), 1)
 end)
 
+test("observations retain scores and do not consume the rule log limit", function()
+  ngx.shared.edgeweir_stats:flush_all()
+  -- xss is category nine. Both phase markers refer to a single hit.
+  local ids = "941100,72026,941110,942100,72027,949110"
+  eq(table.concat(waf.rule_ids(ids), ","), "941100,941110,942100,949110")
+  log_request(ids, "1")
+  log_request("941100,72027", "0")
+  local bucket = stats.drain(ngx.time() + 60)[1]
+  eq(bucket.waf_blocked, 1)
+  local c = bucket.waf_categories
+  eq(c.xss.hits, 2)
+  eq(c.xss.observed, 2)
+  eq(c.xss.observed_score, 15)
+  eq(c.xss.scored, nil)
+  eq(c.sqli.hits, 1)
+  eq(c.sqli.scored, 1)
+  eq(c.sqli.blocking_score, 5)
+  eq(c.sqli.observed, nil)
+  eq(waf.category_hits(string.rep("941100,", 20) .. "942100,72027").sqli.score, 5)
+end)
+
 print(("OWASP CRS: %d tests passed"):format(passed))

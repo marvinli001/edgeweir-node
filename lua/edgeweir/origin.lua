@@ -52,6 +52,21 @@ local lb = require("edgeweir.lb")
 local dns = require("edgeweir.dns")
 local health = require("edgeweir.health")
 local sigv4 = require("edgeweir.sigv4")
+local obs = require("edgeweir.obs")
+
+local function storage(o)
+  return o.obs or o.s3
+end
+
+local function sign(o, method, host, uri)
+  if o.obs then return obs.sign(o.obs, method, uri, ngx.http_time(ngx.time())) end
+  local s3 = o.s3
+  local prefix = (s3.bucket and s3.bucket ~= "") and ("/" .. s3.bucket) or ""
+  return sigv4.sign_s3({
+    method = method, host = host, path = prefix .. uri:match("^[^?]*"),
+    region = s3.region, access_key = s3.access_key, secret_key = s3.secret_key,
+  })
+end
 local upstreamerr = require("edgeweir.upstreamerr")
 local compress = require("edgeweir.compress")
 local errorpages = require("edgeweir.errorpages")
@@ -136,7 +151,7 @@ end
 -- SNI. A copy with the derived fields recomputed; o itself when nothing
 -- changes.
 function _M.effective(o, ov)
-  if not ov or (not ov.port and not ov.sni and (not ov.host or o.s3)) then
+  if o.obs or not ov or (not ov.port and not ov.sni and (not ov.host or storage(o))) then
     return o
   end
   local c = {}
@@ -146,18 +161,13 @@ function _M.effective(o, ov)
   if ov.port then
     c.port = ov.port
   end
-  if ov.host and not o.s3 then
+  if ov.host and not storage(o) then
     c.host_header = ov.host
   end
   if ov.sni then
     c.sni = ov.sni
   end
   return store.derive_origin(c)
-end
-
-local function raw_path(request_uri)
-  local q = find(request_uri, "?", 1, true)
-  return q and sub(request_uri, 1, q - 1) or request_uri
 end
 
 -- apply points the proxy variables at candidate c.
@@ -167,28 +177,21 @@ local function apply(c)
   var.edgeweir_upstream_scheme = o.scheme
   local host = o.host_header
   if not host or host == "" then
-    host = o.s3 and o._s3_host or (var.http_host or "")
+    host = storage(o) and o._s3_host or (var.http_host or "")
   end
   var.edgeweir_upstream_host = host
-  if o.s3 then
-    local s3 = o.s3
-    local prefix = (s3.bucket and s3.bucket ~= "") and ("/" .. s3.bucket) or ""
-    local signed, err = sigv4.sign_s3({
-      method = ngx.req.get_method(),
-      host = host,
-      path = prefix .. raw_path(var.request_uri),
-      region = s3.region,
-      access_key = s3.access_key,
-      secret_key = s3.secret_key,
-    })
-    if not signed then
-      return nil, err
-    end
-    -- The client query string is not forwarded to object storage.
+  ngx.ctx.obs = o.obs ~= nil
+  var.edgeweir_obs_token = ""
+  var.edgeweir_date = var.http_date or ""
+  if storage(o) then
+    local signed, err = sign(o, ngx.req.get_method(), host, var.request_uri)
+    if not signed then return nil, err end
     var.edgeweir_upstream_uri = signed.uri
     var.edgeweir_authorization = signed.authorization
-    var.edgeweir_amz_date = signed.amz_date
-    var.edgeweir_amz_content_sha256 = signed.content_sha256
+    var.edgeweir_amz_date = signed.amz_date or ""
+    var.edgeweir_amz_content_sha256 = signed.content_sha256 or ""
+    var.edgeweir_obs_token = signed.token or ""
+    var.edgeweir_date = signed.date or ""
   else
     var.edgeweir_upstream_uri = var.request_uri
     var.edgeweir_authorization = var.http_authorization or ""
@@ -280,7 +283,20 @@ function _M.access()
   end
   -- Sites that do not retry after 502, 503 and 504 responses continue in
   -- the location whose next upstream conditions leave them out.
-  if site.no_status_retry and var.edgeweir_noretry ~= "1" then
+  local hint = var.http_x_edgeweir_stream
+  if hint then
+    local mode, idle = hint:match("^(%a+):(%d+)$")
+    idle = tonumber(idle)
+    if not idle or idle < 15 or idle > 3600 or
+      not ({ cache=true, buffered=true, response=true, upload=true, duplex=true })[mode] then
+      return fail(400, "invalid-stream", site)
+    end
+    if mode ~= "cache" and var.edgeweir_noretry ~= "1" then
+      return ngx.exec("@edgeweir_origin_" .. mode)
+    end
+    ngx.ctx.stream_idle = idle
+    ngx.req.clear_header("X-Edgeweir-Stream")
+  elseif site.no_status_retry and var.edgeweir_noretry ~= "1" then
     return ngx.exec("@edgeweir_origin_noretry")
   end
   local ctx = ngx.ctx
@@ -308,20 +324,23 @@ function _M.access()
   end
   local method = ngx.req.get_method()
   local allowed = store.config().allowed
-  local cands, scheme, s3_refused = {}, nil, false
+  local cands, scheme, storage_refused = {}, nil, false
   for _, listed in ipairs(lb.order(site, var.request_uri, now, pin, ov and ov.group)) do
     local o = _M.effective(listed, ov)
     local usable = true
-    if o.forbidden then
+    if o.obs and (not site.tls_verify or o.scheme ~= "https" or o.port ~= 443 or
+        (ov and (ov.host or ov.sni or ov.port))) then
+      return fail(400, "invalid-obs-target", site)
+    elseif o.forbidden then
       -- Refused by the agent already (special-purpose IP literal).
       usable = false
       health.failure(site.id, o.id, "address " .. o.address .. " is a special-purpose address outside the origin allow list",
         site.health.max_fails, site.health.recovery_seconds, now, "address_forbidden", { address = o.address })
-    elseif o.s3 and method ~= "GET" and method ~= "HEAD" then
-      usable, s3_refused = false, true
-    elseif o.s3 and not o.s3.secret_key then
+    elseif storage(o) and method ~= "GET" and method ~= "HEAD" then
+      usable, storage_refused = false, true
+    elseif storage(o) and not storage(o).secret_key then
       usable = false
-      health.failure(site.id, o.id, "no credential for S3 signing", site.health.max_fails,
+      health.failure(site.id, o.id, "no credential for storage signing", site.health.max_fails,
         site.health.recovery_seconds, now)
     elseif o.scheme == "https" and site.tls_verify and var.edgeweir_trust_store == "missing" then
       -- No CA bundle on this node: origins that must be verified fail closed.
@@ -343,18 +362,24 @@ function _M.access()
     end
   end
   -- A request tries at most the site's number of origins (OriginPool.tries).
-  for i = #cands, (tonumber(site.tries) or 3) + 1, -1 do
+  for i = #cands, (ctx.stream_idle and 1 or tonumber(site.tries) or 3) + 1, -1 do
     cands[i] = nil
   end
   if #cands == 0 then
-    if s3_refused then
+    if storage_refused then
       ngx.header["Allow"] = "GET, HEAD"
       return fail(ngx.HTTP_NOT_ALLOWED, "method-not-allowed", site)
     end
     return fail(ngx.HTTP_BAD_GATEWAY, "no-origin", site)
   end
+  for _, candidate in ipairs(cands) do
+    if candidate.origin.obs then
+      obs.strip(ngx.req.get_headers(0))
+      break
+    end
+  end
   for i = 1, #cands do
-    if cands[i].origin.s3 then
+    if storage(cands[i].origin) then
       for _, name in ipairs(_M.amz_headers(ngx.req.get_headers(0))) do
         ngx.req.clear_header(name)
       end
@@ -365,6 +390,7 @@ function _M.access()
   ctx.tried = {}
   local ok, err = apply(cands[1])
   if not ok then
+    if err == "invalid-object" then return fail(400, err, site) end
     ngx.log(ngx.ERR, "edgeweir: cannot sign origin request: ", err)
     return fail(ngx.HTTP_BAD_GATEWAY, "origin-signing", site)
   end
@@ -374,7 +400,7 @@ end
 -- origin o of site presents (origin mutual TLS), nil for none: HTTPS
 -- origins only, never S3 ones.
 function _M.client_cert(site, o)
-  if o.scheme ~= "https" or o.s3 then return nil end
+  if o.scheme ~= "https" or storage(o) then return nil end
   return site.origin_client_cert
 end
 
@@ -442,7 +468,7 @@ local function set_proxy_protocol(header)
 end
 
 local function same_request(a, b)
-  return a.origin.host_header == b.origin.host_header and a.origin.s3 == nil and b.origin.s3 == nil
+  return a.origin.host_header == b.origin.host_header and not storage(a.origin) and not storage(b.origin)
 end
 
 function _M.balance()
@@ -515,7 +541,12 @@ function _M.balance()
     ngx_balancer.set_more_tries(#ctx.cands - 1)
   end
   local conn = ctx.site.conn
-  ngx_balancer.set_timeouts(_M.timeouts(conn, ctx.override or NO_OVERRIDE, ctx.upgrade and (ctx.site._ws_idle_ms or true)))
+  local connect, send, read = _M.timeouts(conn, ctx.override or NO_OVERRIDE, ctx.upgrade and (ctx.site._ws_idle_ms or true))
+  local ok_timeout, timeout_err = ngx_balancer.set_timeouts(connect, ctx.stream_idle or send, ctx.stream_idle or read)
+  if ctx.stream_idle and not ok_timeout then
+    ngx.log(ngx.ERR, "stream timeout setup failed: ", timeout_err)
+    return ngx.exit(ngx.ERROR)
+  end
   -- Unverified TLS connections are never pooled: a site that verifies must
   -- not reuse a connection another site opened without verification.
   if conn.keepalive and not ctx.upgrade and (o.scheme ~= "https" or ctx.site.tls_verify) then
@@ -729,6 +760,18 @@ function _M.header_filter()
   end
   h[_M.UPSTREAM] = _M.last_upstream(ngx.var.upstream_addr)
   local status = ngx.status
+  if ctx.obs and status >= 300 and status ~= 304 then
+    h["X-Accel-Expires"], h["Cache-Control"] = 0, "no-store"
+    -- Error XML can echo the canonical request, including a session token.
+    ctx.obs_error = true
+    h["Content-Length"], h["Content-Encoding"], h["Location"] = nil, nil, nil
+    local code = h["X-Obs-Error-Code"]
+    local reason = code == "RequestTimeTooSkewed" and "clock" or code == "ExpiredToken" and "expired"
+      or status == 301 and "region" or status < 400 and "redirect" or status == 404 and "missing"
+      or status == 403 and "denied" or "response"
+    h["X-Edgeweir-Error"] = "obs-" .. reason
+    return
+  end
   local chain = ctx.chain
   local var = ngx.var
   -- Stale first, before anything else, also for this layer's own failures
@@ -795,6 +838,7 @@ end
 -- body_filter sends the error page header_filter prepared, and keeps at
 -- most AUTH_BODY bytes of a forward authentication answer.
 function _M.body_filter()
+  if ngx.ctx.obs_error then ngx.arg[1] = ""; return end
   local a = ngx.ctx.auth
   if a then
     local chunk = ngx.arg[1]

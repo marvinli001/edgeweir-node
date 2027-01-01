@@ -240,7 +240,7 @@ func specs(plan *configir.Plan) map[Key]spec {
 			continue
 		}
 		for _, o := range s.Origins {
-			if o.S3 != nil || o.Forbidden {
+			if o.OBS != nil || o.S3 != nil || o.Forbidden {
 				continue
 			}
 			sp := spec{check: *s.ActiveHealthCheck, scheme: o.Scheme, address: o.Address, port: o.Port, insecure: !s.TLSVerify, http2: s.OriginHTTP2,

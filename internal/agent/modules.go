@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,6 +38,22 @@ func (a *Agent) extraFeatures() []string {
 	return out
 }
 
+// StorageFeatures checks the same installed data plane at enrollment and heartbeat.
+func StorageFeatures(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "obs.lua"))
+	if err != nil || len(source) == 0 {
+		return nil
+	}
+	wiring, err := os.ReadFile(filepath.Join(dir, "edgeweir", "origin.lua"))
+	if err != nil || !bytes.Contains(wiring, []byte("edgeweir.obs")) {
+		return nil
+	}
+	return []string{configir.FeatureOBS}
+}
+
 var errNoModSecurity = errors.New("no ModSecurity module")
 
 // detectModules finds the optional OpenResty modules this node can use:
@@ -48,11 +66,8 @@ func (a *Agent) detectModules(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("cannot list the engine's modules (nginx -V)", "err", err)
 	}
-	if err := a.probeModSecurity(ctx); err == nil {
-		features = append(features, configir.FeatureModSecurity)
-	} else if !errors.Is(err, errNoModSecurity) {
-		a.log.Warn("ModSecurity module unusable; sites cannot run the OWASP CRS on this node", "err", err)
-	}
+	features = append(features, InstalledFeatures(a.cfg.Render.LuaDir)...)
+	features = append(features, ProbePolicyFeatures(ctx, a.engine, a.cfg.Render, a.log)...)
 	if err := a.probeUpstreamProxyProtocol(ctx); err == nil {
 		features = append(features, configir.FeatureOriginProxyProtocol)
 	} else {
@@ -75,10 +90,42 @@ func (a *Agent) detectModules(ctx context.Context) {
 	a.log.Info("OpenResty modules detected", "features", a.moduleFeatures)
 }
 
+// InstalledFeatures reports the same installed Lua policies at enrollment and heartbeat.
+func InstalledFeatures(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	features := append(StorageFeatures(dir), DefenseFeatures(dir)...)
+	if source, err := os.ReadFile(filepath.Join(dir, "edgeweir", "puzzle.lua")); err == nil && len(source) > 0 {
+		features = append(features, configir.FeatureChallengeV4)
+	}
+	return features
+}
+
+func ProbePolicyFeatures(ctx context.Context, eng Engine, p render.Params, log *slog.Logger) []string {
+	var features []string
+	if err := ProbeJA3(ctx, eng, p); err == nil {
+		features = append(features, configir.FeatureJA3)
+	} else {
+		log.Warn("OpenResty cannot read complete ClientHello extensions for JA3", "err", err)
+	}
+	if err := probeModSecurity(ctx, eng, p, false); err == nil {
+		features = append(features, configir.FeatureModSecurity)
+		if err := probeModSecurity(ctx, eng, p, true); err == nil {
+			features = append(features, configir.FeatureWAFCategories, configir.FeatureWAFObserve)
+		} else {
+			log.Warn("WAF category policies unavailable", "err", err)
+		}
+	} else if !errors.Is(err, errNoModSecurity) {
+		log.Warn("ModSecurity module unusable; sites cannot run the OWASP CRS on this node", "err", err)
+	}
+	return features
+}
+
 // probeModSecurity tests a configuration that loads the ModSecurity module
 // and the CRS the way a CRS site would.
-func (a *Agent) probeModSecurity(ctx context.Context) error {
-	p := a.cfg.Render.WithDefaults()
+func probeModSecurity(ctx context.Context, eng Engine, p render.Params, categories bool) error {
+	p = p.WithDefaults()
 	if p.ModSecurityModule == "" {
 		return errNoModSecurity
 	}
@@ -91,6 +138,13 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 		Mode: configir.WAFModeDetect, ParanoiaLevel: 1, AnomalyThreshold: 5, RequestBodyLimit: 131072,
 		ExcludedRuleIDs: []uint32{920350},
 	}}}}
+	if categories {
+		w := plan.Sites[0].WAF
+		w.Categories = make(map[string]string)
+		for _, category := range configir.WAFCategories {
+			w.Categories[category] = "observe"
+		}
+	}
 	_, modsec, err := render.ModSecurityConf(p, plan)
 	if err != nil {
 		return err
@@ -102,7 +156,11 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 		_ = os.Remove(modsecPath)
 		_ = os.Remove(confPath)
 	}()
-	conf, err := render.ModSecurityProbe(p, modsecPath)
+	probe := render.ModSecurityProbe
+	if categories {
+		probe = render.WAFCategoryProbe
+	}
+	conf, err := probe(p, modsecPath)
 	if err != nil {
 		return err
 	}
@@ -112,7 +170,10 @@ func (a *Agent) probeModSecurity(ctx context.Context) error {
 	if err := fsutil.WriteFileAtomic(confPath, conf, 0o644); err != nil {
 		return err
 	}
-	if err := a.engine.Test(ctx, confPath); err != nil {
+	if categories {
+		return eng.ProbeLua(ctx, confPath)
+	}
+	if err := eng.Test(ctx, confPath); err != nil {
 		return fmt.Errorf("ModSecurity and the OWASP CRS do not load: %w", err)
 	}
 	return nil
@@ -132,6 +193,21 @@ func (a *Agent) probeUpstreamProxyProtocol(ctx context.Context) error {
 		return err
 	}
 	return a.engine.Test(ctx, path)
+}
+
+// ProbeJA3 is shared by enrollment and status reporting. A cluster may
+// already require JA3 when it admits a new node.
+func ProbeJA3(ctx context.Context, eng Engine, p render.Params) error {
+	conf, err := render.JA3Probe(p)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(p.Prefix, "ja3-probe.nginx.conf")
+	defer func() { _ = os.Remove(path) }()
+	if err := fsutil.WriteFileAtomic(path, conf, 0o644); err != nil {
+		return err
+	}
+	return eng.ProbeLua(ctx, path)
 }
 
 func (a *Agent) probeEarlyHints(ctx context.Context) error {

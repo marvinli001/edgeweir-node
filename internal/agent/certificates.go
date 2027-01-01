@@ -466,6 +466,9 @@ func (a *Agent) pruneSecrets(current, previous *nodev1.NodeConfig) {
 				credentials[provider.GetCredentialId()] = true
 			}
 			for _, origin := range site.GetOriginPool().GetOrigins() {
+				if obs := origin.GetObs(); obs != nil {
+					credentials[obs.GetCredentialId()] = true
+				}
 				if s3 := origin.GetS3(); s3 != nil {
 					credentials[s3.GetCredentialId()] = true
 				}

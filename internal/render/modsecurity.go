@@ -62,6 +62,7 @@ type modsecEntry struct {
 
 type modsecData struct {
 	CRSDir      string
+	Rules       string
 	UnicodeMap  string
 	Header      string
 	ExHeader    string
@@ -89,7 +90,7 @@ func entryRule(id int, e configir.WAFExclusion) (modsecEntry, error) {
 		}
 	}
 	for _, rule := range e.RuleIDs {
-		if rule < configir.MinWAFRuleID || rule > configir.MaxWAFRuleID {
+		if !configir.ValidWAFExclusionID(rule) {
 			return modsecEntry{}, fmt.Errorf("invalid CRS exclusion rule id %d", rule)
 		}
 		r := strconv.FormatUint(uint64(rule), 10)
@@ -126,7 +127,12 @@ func ModSecurityConf(p Params, plan *configir.Plan) (string, []byte, error) {
 	if p.ModSecurityUnicodeMap != "" && !safePath.MatchString(p.ModSecurityUnicodeMap) {
 		return "", nil, fmt.Errorf("unicode map %q must be an absolute path without spaces or special characters", p.ModSecurityUnicodeMap)
 	}
+	rules, err := categoryRules(p.CRSDir, plan.Sites)
+	if err != nil {
+		return "", nil, err
+	}
 	d := modsecData{
+		Rules:      rules,
 		CRSDir:     p.CRSDir,
 		UnicodeMap: p.ModSecurityUnicodeMap,
 		Header:     WAFHeader,
@@ -158,6 +164,9 @@ func ModSecurityConf(p Params, plan *configir.Plan) (string, []byte, error) {
 		}
 		ex := modsecExclusion{RuleID: ruleIDExclusions + len(d.Exclusions), SiteID: s.ID}
 		for _, id := range s.WAF.ExcludedRuleIDs {
+			if !configir.ValidWAFExclusionID(id) {
+				return "", nil, fmt.Errorf("invalid CRS exclusion rule id %d", id)
+			}
 			ex.RuleIDs = append(ex.RuleIDs, strconv.FormatUint(uint64(id), 10))
 		}
 		d.Exclusions = append(d.Exclusions, ex)

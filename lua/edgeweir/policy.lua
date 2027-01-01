@@ -68,7 +68,7 @@ function _M.prepare_rules(rules, lists)
     local group = groups[rule.phase] or {}; groups[rule.phase] = group
     local compiled = { id = rule.id, match = expressions.compile(rule.expression, lists), action = rule.action }
     if type(rule.action) == "table" and type(rule.action.target) == "table" then
-      compiled.target = expressions.compile_value(rule.action.target)
+      compiled.target = expressions.compile_value(rule.action.target, rule.action.kind == "request_header" or rule.action.kind == "response_header")
     end
     -- Computed query parameters (rules-v3), by position in set_query.
     for i, p in ipairs(type(rule.action) == "table" and type(rule.action.set_query) == "table" and rule.action.set_query or {}) do
@@ -379,6 +379,7 @@ function _M.request(site, headers)
   end
   if site._args then set_named(values, "http.request.uri.args.", site._args, expressions.args, values["http.request.uri.query"]) end
   -- JA4 comes from the TLS handshake (edgeweir.ja4); "" on plain HTTP.
+  if site.collect_ja3 then values["tls.ja3"] = require("edgeweir.ja3").value(site) end
   if site._ja4 then values["tls.ja4"] = require("edgeweir.ja4").value() end
   -- The client certificate of the connection (client-cert-v1): false and
   -- "" without a verified one.

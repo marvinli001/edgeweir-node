@@ -65,6 +65,11 @@ const (
 	NodeServiceReportTaskResultProcedure = "/edgeweir.node.v1.NodeService/ReportTaskResult"
 	// NodeServiceGetBansProcedure is the fully-qualified name of the NodeService's GetBans RPC.
 	NodeServiceGetBansProcedure = "/edgeweir.node.v1.NodeService/GetBans"
+	// NodeServiceGetDefenseProcedure is the fully-qualified name of the NodeService's GetDefense RPC.
+	NodeServiceGetDefenseProcedure = "/edgeweir.node.v1.NodeService/GetDefense"
+	// NodeServiceReportDefenseProcedure is the fully-qualified name of the NodeService's ReportDefense
+	// RPC.
+	NodeServiceReportDefenseProcedure = "/edgeweir.node.v1.NodeService/ReportDefense"
 	// NodeServiceReportBansProcedure is the fully-qualified name of the NodeService's ReportBans RPC.
 	NodeServiceReportBansProcedure = "/edgeweir.node.v1.NodeService/ReportBans"
 	// NodeServiceGetChallengeKeysProcedure is the fully-qualified name of the NodeService's
@@ -136,6 +141,10 @@ type NodeServiceClient interface {
 	// by sequence. Bans never travel in NodeConfig and never create a
 	// revision. Added in v0.9.0 (feature bans-v1).
 	GetBans(context.Context, *connect.Request[v1.GetBansRequest]) (*connect.Response[v1.GetBansResponse], error)
+	// Full defense-v1 snapshot. Omission revokes an earlier action.
+	GetDefense(context.Context, *connect.Request[v1.GetDefenseRequest]) (*connect.Response[v1.GetDefenseResponse], error)
+	// One immutable five-second bucket, including empty buckets.
+	ReportDefense(context.Context, *connect.Request[v1.ReportDefenseRequest]) (*connect.Response[v1.ReportDefenseResponse], error)
 	// ReportBans uploads bans the node created itself (automatic mitigation).
 	// Idempotent: the console keys them by (node, site, cidr). Added in v0.9.0.
 	ReportBans(context.Context, *connect.Request[v1.ReportBansRequest]) (*connect.Response[v1.ReportBansResponse], error)
@@ -271,6 +280,18 @@ func NewNodeServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(nodeServiceMethods.ByName("GetBans")),
 			connect.WithClientOptions(opts...),
 		),
+		getDefense: connect.NewClient[v1.GetDefenseRequest, v1.GetDefenseResponse](
+			httpClient,
+			baseURL+NodeServiceGetDefenseProcedure,
+			connect.WithSchema(nodeServiceMethods.ByName("GetDefense")),
+			connect.WithClientOptions(opts...),
+		),
+		reportDefense: connect.NewClient[v1.ReportDefenseRequest, v1.ReportDefenseResponse](
+			httpClient,
+			baseURL+NodeServiceReportDefenseProcedure,
+			connect.WithSchema(nodeServiceMethods.ByName("ReportDefense")),
+			connect.WithClientOptions(opts...),
+		),
 		reportBans: connect.NewClient[v1.ReportBansRequest, v1.ReportBansResponse](
 			httpClient,
 			baseURL+NodeServiceReportBansProcedure,
@@ -355,6 +376,8 @@ type nodeServiceClient struct {
 	pullTasks            *connect.Client[v1.PullTasksRequest, v1.PullTasksResponse]
 	reportTaskResult     *connect.Client[v1.ReportTaskResultRequest, v1.ReportTaskResultResponse]
 	getBans              *connect.Client[v1.GetBansRequest, v1.GetBansResponse]
+	getDefense           *connect.Client[v1.GetDefenseRequest, v1.GetDefenseResponse]
+	reportDefense        *connect.Client[v1.ReportDefenseRequest, v1.ReportDefenseResponse]
 	reportBans           *connect.Client[v1.ReportBansRequest, v1.ReportBansResponse]
 	getChallengeKeys     *connect.Client[v1.GetChallengeKeysRequest, v1.GetChallengeKeysResponse]
 	reportSecurityEvents *connect.Client[v1.ReportSecurityEventsRequest, v1.ReportSecurityEventsResponse]
@@ -431,6 +454,16 @@ func (c *nodeServiceClient) ReportTaskResult(ctx context.Context, req *connect.R
 // GetBans calls edgeweir.node.v1.NodeService.GetBans.
 func (c *nodeServiceClient) GetBans(ctx context.Context, req *connect.Request[v1.GetBansRequest]) (*connect.Response[v1.GetBansResponse], error) {
 	return c.getBans.CallUnary(ctx, req)
+}
+
+// GetDefense calls edgeweir.node.v1.NodeService.GetDefense.
+func (c *nodeServiceClient) GetDefense(ctx context.Context, req *connect.Request[v1.GetDefenseRequest]) (*connect.Response[v1.GetDefenseResponse], error) {
+	return c.getDefense.CallUnary(ctx, req)
+}
+
+// ReportDefense calls edgeweir.node.v1.NodeService.ReportDefense.
+func (c *nodeServiceClient) ReportDefense(ctx context.Context, req *connect.Request[v1.ReportDefenseRequest]) (*connect.Response[v1.ReportDefenseResponse], error) {
+	return c.reportDefense.CallUnary(ctx, req)
 }
 
 // ReportBans calls edgeweir.node.v1.NodeService.ReportBans.
@@ -526,6 +559,10 @@ type NodeServiceHandler interface {
 	// by sequence. Bans never travel in NodeConfig and never create a
 	// revision. Added in v0.9.0 (feature bans-v1).
 	GetBans(context.Context, *connect.Request[v1.GetBansRequest]) (*connect.Response[v1.GetBansResponse], error)
+	// Full defense-v1 snapshot. Omission revokes an earlier action.
+	GetDefense(context.Context, *connect.Request[v1.GetDefenseRequest]) (*connect.Response[v1.GetDefenseResponse], error)
+	// One immutable five-second bucket, including empty buckets.
+	ReportDefense(context.Context, *connect.Request[v1.ReportDefenseRequest]) (*connect.Response[v1.ReportDefenseResponse], error)
 	// ReportBans uploads bans the node created itself (automatic mitigation).
 	// Idempotent: the console keys them by (node, site, cidr). Added in v0.9.0.
 	ReportBans(context.Context, *connect.Request[v1.ReportBansRequest]) (*connect.Response[v1.ReportBansResponse], error)
@@ -657,6 +694,18 @@ func NewNodeServiceHandler(svc NodeServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(nodeServiceMethods.ByName("GetBans")),
 		connect.WithHandlerOptions(opts...),
 	)
+	nodeServiceGetDefenseHandler := connect.NewUnaryHandler(
+		NodeServiceGetDefenseProcedure,
+		svc.GetDefense,
+		connect.WithSchema(nodeServiceMethods.ByName("GetDefense")),
+		connect.WithHandlerOptions(opts...),
+	)
+	nodeServiceReportDefenseHandler := connect.NewUnaryHandler(
+		NodeServiceReportDefenseProcedure,
+		svc.ReportDefense,
+		connect.WithSchema(nodeServiceMethods.ByName("ReportDefense")),
+		connect.WithHandlerOptions(opts...),
+	)
 	nodeServiceReportBansHandler := connect.NewUnaryHandler(
 		NodeServiceReportBansProcedure,
 		svc.ReportBans,
@@ -751,6 +800,10 @@ func NewNodeServiceHandler(svc NodeServiceHandler, opts ...connect.HandlerOption
 			nodeServiceReportTaskResultHandler.ServeHTTP(w, r)
 		case NodeServiceGetBansProcedure:
 			nodeServiceGetBansHandler.ServeHTTP(w, r)
+		case NodeServiceGetDefenseProcedure:
+			nodeServiceGetDefenseHandler.ServeHTTP(w, r)
+		case NodeServiceReportDefenseProcedure:
+			nodeServiceReportDefenseHandler.ServeHTTP(w, r)
 		case NodeServiceReportBansProcedure:
 			nodeServiceReportBansHandler.ServeHTTP(w, r)
 		case NodeServiceGetChallengeKeysProcedure:
@@ -832,6 +885,14 @@ func (UnimplementedNodeServiceHandler) ReportTaskResult(context.Context, *connec
 
 func (UnimplementedNodeServiceHandler) GetBans(context.Context, *connect.Request[v1.GetBansRequest]) (*connect.Response[v1.GetBansResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("edgeweir.node.v1.NodeService.GetBans is not implemented"))
+}
+
+func (UnimplementedNodeServiceHandler) GetDefense(context.Context, *connect.Request[v1.GetDefenseRequest]) (*connect.Response[v1.GetDefenseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("edgeweir.node.v1.NodeService.GetDefense is not implemented"))
+}
+
+func (UnimplementedNodeServiceHandler) ReportDefense(context.Context, *connect.Request[v1.ReportDefenseRequest]) (*connect.Response[v1.ReportDefenseResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("edgeweir.node.v1.NodeService.ReportDefense is not implemented"))
 }
 
 func (UnimplementedNodeServiceHandler) ReportBans(context.Context, *connect.Request[v1.ReportBansRequest]) (*connect.Response[v1.ReportBansResponse], error) {

@@ -22,6 +22,7 @@ local function passed(site_id)
 end
 
 function M.check(dict, site_id, namespace, rule_id, action, value)
+  if action.key == "tls.ja3" and not require("edgeweir.ja3").valid(value) then return end
   if not dict then
     -- The rendered configuration has no partition for the site.
     return { status = 503, code = "rate-limit-unavailable", message = "rate limit unavailable" }

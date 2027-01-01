@@ -92,6 +92,9 @@ func TestModuleFeaturesAreDetectedAndReported(t *testing.T) {
 	eng.mu.Lock()
 	probes := eng.probes
 	eng.mu.Unlock()
+	if hasFeature(console.LastStatus(), "waf-categories-crs-4-29-0-v1") || hasFeature(console.LastStatus(), "waf-observe-crs-4-29-0-v1") {
+		t.Fatal("unverified CRS advertised category features")
+	}
 	if probes != 1 {
 		t.Fatalf("ModSecurity probes = %d, want 1 at startup", probes)
 	}
@@ -188,5 +191,45 @@ func TestModSecurityConfigurationFiles(t *testing.T) {
 	}
 	if left := modsecFiles(); len(left) != 0 {
 		t.Fatalf("ModSecurity configurations left: %v", left)
+	}
+}
+
+func TestJA3CapabilityAndLastKnownGood(t *testing.T) {
+	for _, missing := range []bool{true, false} {
+		_, console, eng, stop := modulesHarness(t, nil, false, missing)
+		site := demoSite("fp", "fp.test")
+		site.CollectJa3, site.LogJa3 = true, true
+		rev := console.Publish(baseConfig(site))
+		eventually(t, "optional JA3 logging", statusWith(console, rev, nodev1.ApplyState_APPLY_STATE_APPLIED))
+		if hasFeature(console.LastStatus(), "ja3-v1") == missing {
+			t.Fatal("capability disagrees with native probe")
+		}
+
+		site.LogJa3 = false
+		site.Rules = []*nodev1.EdgeRule{{
+			Id: "fp", Phase: "waf-custom",
+			Expression: &nodev1.RuleExpression{Op: "eq", Field: "tls.ja3", ValueType: "string", Value: "ada70206e40642a3e4461f35503241d5"},
+			Action:     &nodev1.RuleAction{Kind: "block", StatusCode: 403},
+		}}
+		cfg := baseConfig(site)
+		cfg.RequiredFeatures = []string{"ja3-v1"}
+		next := console.Publish(cfg)
+		if missing {
+			eventually(t, "reject required JA3", rejectedFor(console, "ja3-v1"))
+			if eng.dp.Table().Revision != rev || !eng.dp.Table().Sites[0].LogJA3 {
+				t.Fatal("rejected revision displaced LKG")
+			}
+		} else {
+			eventually(t, "rule applied", statusWith(console, next, nodev1.ApplyState_APPLY_STATE_APPLIED))
+			if s := eng.dp.Table().Sites[0]; !s.CollectJA3 || s.LogJA3 {
+				t.Fatal("rule implied logging or missed collection")
+			}
+		}
+		rev = console.Publish(baseConfig(demoSite("fp", "fp.test")))
+		eventually(t, "JA3 rollback", statusWith(console, rev, nodev1.ApplyState_APPLY_STATE_APPLIED))
+		if s := eng.dp.Table().Sites[0]; s.CollectJA3 || s.LogJA3 || len(s.Rules) != 0 {
+			t.Fatal("rollback retained JA3 demand")
+		}
+		stop()
 	}
 }

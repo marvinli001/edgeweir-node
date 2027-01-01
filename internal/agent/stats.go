@@ -209,6 +209,14 @@ func (a *Agent) drainStats(ctx context.Context, all bool) (sites []*nodev1.Minut
 	if err != nil {
 		a.log.Debug("cannot drain data plane stats", "err", err)
 	}
+	// The wire contract only has the Top-K rule IDs and block reasons.
+	// Keep category totals separate, including for unsampled requests.
+	for _, m := range items {
+		if len(m.WAFCategories) > 0 || m.WAFBlocked > 0 {
+			a.log.Info("WAF minute", "minute", m.Minute, "site", m.SiteID,
+				"categories", m.WAFCategories, "blocked", m.WAFBlocked)
+		}
+	}
 	var l4Items []dataplane.L4MinuteStats
 	var l4Err error
 	if a.planHasL4() {
@@ -216,6 +224,7 @@ func (a *Agent) drainStats(ctx context.Context, all bool) (sites []*nodev1.Minut
 			a.log.Debug("cannot drain layer-4 stats", "err", l4Err)
 		}
 	}
+	l4Items = append(l4Items, a.hops.drain(all)...)
 	return convertStats(items), convertL4Stats(l4Items), err == nil && l4Err == nil
 }
 
@@ -253,6 +262,18 @@ func convertL4Stats(items []dataplane.L4MinuteStats) []*nodev1.L4MinuteStats {
 			continue
 		}
 		out = append(out, &nodev1.L4MinuteStats{
+			SourceRefused:   m.SourceRefused,
+			ListRefused:     m.ListRefused,
+			GeoRefused:      m.GeoRefused,
+			NodeRefused:     m.NodeRefused,
+			IpRefused:       m.IpRefused,
+			CapacityRefused: m.CapacityRefused,
+			WaitMs:          m.WaitMs,
+			UdpDrops:        m.UdpDrops,
+			RelayFailures:   m.RelayFailures,
+			DirectFallbacks: m.DirectFallbacks,
+			RelayBytes:      m.RelayBytes,
+
 			Minute:         timestamppb.New(time.Unix(m.Minute, 0).UTC()),
 			AppId:          m.AppID,
 			Connections:    m.Connections,

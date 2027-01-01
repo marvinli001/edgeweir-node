@@ -1989,8 +1989,12 @@ type L4App struct {
 	CertificateId string `protobuf:"bytes,16,opt,name=certificate_id,json=certificateId,proto3" json:"certificate_id,omitempty"`
 	// With certificate_id: "1.2" (TLS 1.2 and 1.3) or "1.3".
 	TlsMinimumVersion string `protobuf:"bytes,17,opt,name=tls_minimum_version,json=tlsMinimumVersion,proto3" json:"tls_minimum_version,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Presence requires the corresponding feature, independently per transport.
+	Access        *L4Access    `protobuf:"bytes,18,opt,name=access,proto3" json:"access,omitempty"`
+	Bandwidth     *L4Bandwidth `protobuf:"bytes,19,opt,name=bandwidth,proto3" json:"bandwidth,omitempty"`
+	Relay         *L4Relay     `protobuf:"bytes,20,opt,name=relay,proto3" json:"relay,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *L4App) Reset() {
@@ -2142,6 +2146,313 @@ func (x *L4App) GetTlsMinimumVersion() string {
 	return ""
 }
 
+func (x *L4App) GetAccess() *L4Access {
+	if x != nil {
+		return x.Access
+	}
+	return nil
+}
+
+func (x *L4App) GetBandwidth() *L4Bandwidth {
+	if x != nil {
+		return x.Bandwidth
+	}
+	return nil
+}
+
+func (x *L4App) GetRelay() *L4Relay {
+	if x != nil {
+		return x.Relay
+	}
+	return nil
+}
+
+// L4Access gates new sessions by trusted address on this node across the entire port range.
+type L4Access struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	MaxConnections          uint32                 `protobuf:"varint,1,opt,name=max_connections,json=maxConnections,proto3" json:"max_connections,omitempty"`
+	NewConnectionsPerSecond uint32                 `protobuf:"varint,2,opt,name=new_connections_per_second,json=newConnectionsPerSecond,proto3" json:"new_connections_per_second,omitempty"`
+	TrustedProxyCidrs       []string               `protobuf:"bytes,3,rep,name=trusted_proxy_cidrs,json=trustedProxyCidrs,proto3" json:"trusted_proxy_cidrs,omitempty"`
+	// Empty disables geo. Otherwise "allow" or "deny", ISO alpha-2.
+	GeoMode              string   `protobuf:"bytes,4,opt,name=geo_mode,json=geoMode,proto3" json:"geo_mode,omitempty"`
+	Countries            []string `protobuf:"bytes,5,rep,name=countries,proto3" json:"countries,omitempty"`
+	AllowUnknown         bool     `protobuf:"varint,6,opt,name=allow_unknown,json=allowUnknown,proto3" json:"allow_unknown,omitempty"`
+	AllowMissingDatabase bool     `protobuf:"varint,7,opt,name=allow_missing_database,json=allowMissingDatabase,proto3" json:"allow_missing_database,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *L4Access) Reset() {
+	*x = L4Access{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L4Access) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L4Access) ProtoMessage() {}
+
+func (x *L4Access) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L4Access.ProtoReflect.Descriptor instead.
+func (*L4Access) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *L4Access) GetMaxConnections() uint32 {
+	if x != nil {
+		return x.MaxConnections
+	}
+	return 0
+}
+
+func (x *L4Access) GetNewConnectionsPerSecond() uint32 {
+	if x != nil {
+		return x.NewConnectionsPerSecond
+	}
+	return 0
+}
+
+func (x *L4Access) GetTrustedProxyCidrs() []string {
+	if x != nil {
+		return x.TrustedProxyCidrs
+	}
+	return nil
+}
+
+func (x *L4Access) GetGeoMode() string {
+	if x != nil {
+		return x.GeoMode
+	}
+	return ""
+}
+
+func (x *L4Access) GetCountries() []string {
+	if x != nil {
+		return x.Countries
+	}
+	return nil
+}
+
+func (x *L4Access) GetAllowUnknown() bool {
+	if x != nil {
+		return x.AllowUnknown
+	}
+	return false
+}
+
+func (x *L4Access) GetAllowMissingDatabase() bool {
+	if x != nil {
+		return x.AllowMissingDatabase
+	}
+	return false
+}
+
+// L4Bandwidth shares one bucket per application, source and direction. Zero rate disables it. Zero burst uses one second.
+type L4Bandwidth struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	UploadBytesPerSecond   uint32                 `protobuf:"varint,1,opt,name=upload_bytes_per_second,json=uploadBytesPerSecond,proto3" json:"upload_bytes_per_second,omitempty"`
+	UploadBurst            uint32                 `protobuf:"varint,2,opt,name=upload_burst,json=uploadBurst,proto3" json:"upload_burst,omitempty"`
+	DownloadBytesPerSecond uint32                 `protobuf:"varint,3,opt,name=download_bytes_per_second,json=downloadBytesPerSecond,proto3" json:"download_bytes_per_second,omitempty"`
+	DownloadBurst          uint32                 `protobuf:"varint,4,opt,name=download_burst,json=downloadBurst,proto3" json:"download_burst,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *L4Bandwidth) Reset() {
+	*x = L4Bandwidth{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L4Bandwidth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L4Bandwidth) ProtoMessage() {}
+
+func (x *L4Bandwidth) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L4Bandwidth.ProtoReflect.Descriptor instead.
+func (*L4Bandwidth) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *L4Bandwidth) GetUploadBytesPerSecond() uint32 {
+	if x != nil {
+		return x.UploadBytesPerSecond
+	}
+	return 0
+}
+
+func (x *L4Bandwidth) GetUploadBurst() uint32 {
+	if x != nil {
+		return x.UploadBurst
+	}
+	return 0
+}
+
+func (x *L4Bandwidth) GetDownloadBytesPerSecond() uint32 {
+	if x != nil {
+		return x.DownloadBytesPerSecond
+	}
+	return 0
+}
+
+func (x *L4Bandwidth) GetDownloadBurst() uint32 {
+	if x != nil {
+		return x.DownloadBurst
+	}
+	return 0
+}
+
+// L4Relay authorizes one mutually authenticated hop for this revision and application.
+type L4Relay struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Port          uint32                 `protobuf:"varint,1,opt,name=port,proto3" json:"port,omitempty"`
+	DirectAllowed bool                   `protobuf:"varint,2,opt,name=direct_allowed,json=directAllowed,proto3" json:"direct_allowed,omitempty"`
+	ClientIds     []string               `protobuf:"bytes,3,rep,name=client_ids,json=clientIds,proto3" json:"client_ids,omitempty"`
+	// Only these nodes may accept one hop. Empty during drain.
+	Peers         []*L4RelayPeer `protobuf:"bytes,4,rep,name=peers,proto3" json:"peers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *L4Relay) Reset() {
+	*x = L4Relay{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L4Relay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L4Relay) ProtoMessage() {}
+
+func (x *L4Relay) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L4Relay.ProtoReflect.Descriptor instead.
+func (*L4Relay) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *L4Relay) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *L4Relay) GetDirectAllowed() bool {
+	if x != nil {
+		return x.DirectAllowed
+	}
+	return false
+}
+
+func (x *L4Relay) GetClientIds() []string {
+	if x != nil {
+		return x.ClientIds
+	}
+	return nil
+}
+
+func (x *L4Relay) GetPeers() []*L4RelayPeer {
+	if x != nil {
+		return x.Peers
+	}
+	return nil
+}
+
+// L4RelayPeer names an eligible node and its primary scheduling address.
+type L4RelayPeer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *L4RelayPeer) Reset() {
+	*x = L4RelayPeer{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *L4RelayPeer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*L4RelayPeer) ProtoMessage() {}
+
+func (x *L4RelayPeer) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use L4RelayPeer.ProtoReflect.Descriptor instead.
+func (*L4RelayPeer) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *L4RelayPeer) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *L4RelayPeer) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
 // L4Origin is one upstream of a layer-4 application.
 type L4Origin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2162,7 +2473,7 @@ type L4Origin struct {
 
 func (x *L4Origin) Reset() {
 	*x = L4Origin{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[10]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2174,7 +2485,7 @@ func (x *L4Origin) String() string {
 func (*L4Origin) ProtoMessage() {}
 
 func (x *L4Origin) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[10]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2187,7 +2498,7 @@ func (x *L4Origin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use L4Origin.ProtoReflect.Descriptor instead.
 func (*L4Origin) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{10}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *L4Origin) GetId() string {
@@ -2242,7 +2553,7 @@ type Listener struct {
 
 func (x *Listener) Reset() {
 	*x = Listener{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[11]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2254,7 +2565,7 @@ func (x *Listener) String() string {
 func (*Listener) ProtoMessage() {}
 
 func (x *Listener) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[11]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2267,7 +2578,7 @@ func (x *Listener) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Listener.ProtoReflect.Descriptor instead.
 func (*Listener) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{11}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Listener) GetPort() uint32 {
@@ -2324,7 +2635,7 @@ type CacheZone struct {
 
 func (x *CacheZone) Reset() {
 	*x = CacheZone{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[12]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2336,7 +2647,7 @@ func (x *CacheZone) String() string {
 func (*CacheZone) ProtoMessage() {}
 
 func (x *CacheZone) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[12]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2349,7 +2660,7 @@ func (x *CacheZone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheZone.ProtoReflect.Descriptor instead.
 func (*CacheZone) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{12}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *CacheZone) GetName() string {
@@ -2401,7 +2712,7 @@ type CacheZoneNodeSize struct {
 
 func (x *CacheZoneNodeSize) Reset() {
 	*x = CacheZoneNodeSize{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[13]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2413,7 +2724,7 @@ func (x *CacheZoneNodeSize) String() string {
 func (*CacheZoneNodeSize) ProtoMessage() {}
 
 func (x *CacheZoneNodeSize) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[13]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2426,7 +2737,7 @@ func (x *CacheZoneNodeSize) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheZoneNodeSize.ProtoReflect.Descriptor instead.
 func (*CacheZoneNodeSize) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{13}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CacheZoneNodeSize) GetNodeId() string {
@@ -2603,14 +2914,20 @@ type Site struct {
 	// Extensions the site turns on, in NodeConfig.extensions order, with the
 	// site's configuration. Only ids present in NodeConfig.extensions.
 	// Added in v1.9.0 (feature extensions-v1).
-	Extensions    []*SiteExtension `protobuf:"bytes,60,rep,name=extensions,proto3" json:"extensions,omitempty"`
+	Extensions []*SiteExtension `protobuf:"bytes,60,rep,name=extensions,proto3" json:"extensions,omitempty"`
+	// ja3-v1. Compute once per complete ClientHello only when requested.
+	// A rule (including a rate key) requires the feature; observation alone does not.
+	CollectJa3 bool `protobuf:"varint,81,opt,name=collect_ja3,json=collectJa3,proto3" json:"collect_ja3,omitempty"`
+	// Independent opt-ins. Neither follows from a rule.
+	LogJa3        bool `protobuf:"varint,82,opt,name=log_ja3,json=logJa3,proto3" json:"log_ja3,omitempty"`
+	AggregateJa3  bool `protobuf:"varint,83,opt,name=aggregate_ja3,json=aggregateJa3,proto3" json:"aggregate_ja3,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Site) Reset() {
 	*x = Site{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[14]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2622,7 +2939,7 @@ func (x *Site) String() string {
 func (*Site) ProtoMessage() {}
 
 func (x *Site) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[14]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2635,7 +2952,7 @@ func (x *Site) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Site.ProtoReflect.Descriptor instead.
 func (*Site) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{14}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Site) GetId() string {
@@ -2946,6 +3263,27 @@ func (x *Site) GetExtensions() []*SiteExtension {
 	return nil
 }
 
+func (x *Site) GetCollectJa3() bool {
+	if x != nil {
+		return x.CollectJa3
+	}
+	return false
+}
+
+func (x *Site) GetLogJa3() bool {
+	if x != nil {
+		return x.LogJa3
+	}
+	return false
+}
+
+func (x *Site) GetAggregateJa3() bool {
+	if x != nil {
+		return x.AggregateJa3
+	}
+	return false
+}
+
 // DevelopmentMode bypasses the edge cache of a site until expires_at, on
 // the node's clock: requests are neither served from the cache nor stored,
 // so they go to the origin (X-Cache: BYPASS); what is cached stays and is
@@ -2963,7 +3301,7 @@ type DevelopmentMode struct {
 
 func (x *DevelopmentMode) Reset() {
 	*x = DevelopmentMode{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[15]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2975,7 +3313,7 @@ func (x *DevelopmentMode) String() string {
 func (*DevelopmentMode) ProtoMessage() {}
 
 func (x *DevelopmentMode) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[15]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2988,7 +3326,7 @@ func (x *DevelopmentMode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DevelopmentMode.ProtoReflect.Descriptor instead.
 func (*DevelopmentMode) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{15}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DevelopmentMode) GetExpiresAt() *timestamppb.Timestamp {
@@ -3021,7 +3359,7 @@ type Markdown struct {
 
 func (x *Markdown) Reset() {
 	*x = Markdown{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[16]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3033,7 +3371,7 @@ func (x *Markdown) String() string {
 func (*Markdown) ProtoMessage() {}
 
 func (x *Markdown) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[16]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3046,7 +3384,7 @@ func (x *Markdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Markdown.ProtoReflect.Descriptor instead.
 func (*Markdown) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{16}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Markdown) GetIncludePrefixes() []string {
@@ -3105,7 +3443,7 @@ type AiCrawlPolicy struct {
 
 func (x *AiCrawlPolicy) Reset() {
 	*x = AiCrawlPolicy{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[17]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3117,7 +3455,7 @@ func (x *AiCrawlPolicy) String() string {
 func (*AiCrawlPolicy) ProtoMessage() {}
 
 func (x *AiCrawlPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[17]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3130,7 +3468,7 @@ func (x *AiCrawlPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AiCrawlPolicy.ProtoReflect.Descriptor instead.
 func (*AiCrawlPolicy) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{17}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AiCrawlPolicy) GetActions() []*AiCrawlerAction {
@@ -3206,7 +3544,7 @@ type AiCrawlerAction struct {
 
 func (x *AiCrawlerAction) Reset() {
 	*x = AiCrawlerAction{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[18]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3218,7 +3556,7 @@ func (x *AiCrawlerAction) String() string {
 func (*AiCrawlerAction) ProtoMessage() {}
 
 func (x *AiCrawlerAction) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[18]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3231,7 +3569,7 @@ func (x *AiCrawlerAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AiCrawlerAction.ProtoReflect.Descriptor instead.
 func (*AiCrawlerAction) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{18}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AiCrawlerAction) GetCrawler() string {
@@ -3278,7 +3616,7 @@ type EncodedPathExemption struct {
 
 func (x *EncodedPathExemption) Reset() {
 	*x = EncodedPathExemption{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[19]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3290,7 +3628,7 @@ func (x *EncodedPathExemption) String() string {
 func (*EncodedPathExemption) ProtoMessage() {}
 
 func (x *EncodedPathExemption) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[19]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3303,7 +3641,7 @@ func (x *EncodedPathExemption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncodedPathExemption.ProtoReflect.Descriptor instead.
 func (*EncodedPathExemption) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{19}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *EncodedPathExemption) GetPrefix() string {
@@ -3356,7 +3694,7 @@ type ImageConvert struct {
 
 func (x *ImageConvert) Reset() {
 	*x = ImageConvert{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[20]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3368,7 +3706,7 @@ func (x *ImageConvert) String() string {
 func (*ImageConvert) ProtoMessage() {}
 
 func (x *ImageConvert) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[20]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3381,7 +3719,7 @@ func (x *ImageConvert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageConvert.ProtoReflect.Descriptor instead.
 func (*ImageConvert) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{20}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ImageConvert) GetWebp() bool {
@@ -3481,7 +3819,7 @@ type AuthRule struct {
 
 func (x *AuthRule) Reset() {
 	*x = AuthRule{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[21]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3831,7 @@ func (x *AuthRule) String() string {
 func (*AuthRule) ProtoMessage() {}
 
 func (x *AuthRule) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[21]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3844,7 @@ func (x *AuthRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthRule.ProtoReflect.Descriptor instead.
 func (*AuthRule) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{21}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AuthRule) GetId() string {
@@ -3603,7 +3941,7 @@ type BasicAuth struct {
 
 func (x *BasicAuth) Reset() {
 	*x = BasicAuth{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[22]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3615,7 +3953,7 @@ func (x *BasicAuth) String() string {
 func (*BasicAuth) ProtoMessage() {}
 
 func (x *BasicAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[22]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3628,7 +3966,7 @@ func (x *BasicAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BasicAuth.ProtoReflect.Descriptor instead.
 func (*BasicAuth) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{22}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *BasicAuth) GetRealm() string {
@@ -3684,7 +4022,7 @@ type ForwardAuth struct {
 
 func (x *ForwardAuth) Reset() {
 	*x = ForwardAuth{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[23]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3696,7 +4034,7 @@ func (x *ForwardAuth) String() string {
 func (*ForwardAuth) ProtoMessage() {}
 
 func (x *ForwardAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[23]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3709,7 +4047,7 @@ func (x *ForwardAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardAuth.ProtoReflect.Descriptor instead.
 func (*ForwardAuth) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{23}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ForwardAuth) GetUrl() string {
@@ -3786,7 +4124,7 @@ type UrlAuth struct {
 
 func (x *UrlAuth) Reset() {
 	*x = UrlAuth{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[24]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3798,7 +4136,7 @@ func (x *UrlAuth) String() string {
 func (*UrlAuth) ProtoMessage() {}
 
 func (x *UrlAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[24]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3811,7 +4149,7 @@ func (x *UrlAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UrlAuth.ProtoReflect.Descriptor instead.
 func (*UrlAuth) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{24}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UrlAuth) GetValiditySeconds() uint32 {
@@ -3871,7 +4209,7 @@ type AccessControl struct {
 
 func (x *AccessControl) Reset() {
 	*x = AccessControl{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[25]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3883,7 +4221,7 @@ func (x *AccessControl) String() string {
 func (*AccessControl) ProtoMessage() {}
 
 func (x *AccessControl) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[25]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3896,7 +4234,7 @@ func (x *AccessControl) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AccessControl.ProtoReflect.Descriptor instead.
 func (*AccessControl) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{25}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AccessControl) GetBlockListIds() []string {
@@ -3988,7 +4326,7 @@ type Hotlink struct {
 
 func (x *Hotlink) Reset() {
 	*x = Hotlink{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[26]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4000,7 +4338,7 @@ func (x *Hotlink) String() string {
 func (*Hotlink) ProtoMessage() {}
 
 func (x *Hotlink) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[26]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4013,7 +4351,7 @@ func (x *Hotlink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hotlink.ProtoReflect.Descriptor instead.
 func (*Hotlink) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{26}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Hotlink) GetAllowEmpty() bool {
@@ -4094,7 +4432,7 @@ type UserAgentRule struct {
 
 func (x *UserAgentRule) Reset() {
 	*x = UserAgentRule{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[27]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4106,7 +4444,7 @@ func (x *UserAgentRule) String() string {
 func (*UserAgentRule) ProtoMessage() {}
 
 func (x *UserAgentRule) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[27]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4119,7 +4457,7 @@ func (x *UserAgentRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserAgentRule.ProtoReflect.Descriptor instead.
 func (*UserAgentRule) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{27}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UserAgentRule) GetPattern() string {
@@ -4150,7 +4488,7 @@ type UserAgentRules struct {
 
 func (x *UserAgentRules) Reset() {
 	*x = UserAgentRules{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[28]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4162,7 +4500,7 @@ func (x *UserAgentRules) String() string {
 func (*UserAgentRules) ProtoMessage() {}
 
 func (x *UserAgentRules) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[28]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4175,7 +4513,7 @@ func (x *UserAgentRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserAgentRules.ProtoReflect.Descriptor instead.
 func (*UserAgentRules) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{28}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UserAgentRules) GetRules() []*UserAgentRule {
@@ -4231,7 +4569,7 @@ type Cors struct {
 
 func (x *Cors) Reset() {
 	*x = Cors{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[29]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4243,7 +4581,7 @@ func (x *Cors) String() string {
 func (*Cors) ProtoMessage() {}
 
 func (x *Cors) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[29]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4256,7 +4594,7 @@ func (x *Cors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Cors.ProtoReflect.Descriptor instead.
 func (*Cors) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{29}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *Cors) GetAllowedOrigins() []string {
@@ -4352,7 +4690,7 @@ type GeoAccess struct {
 
 func (x *GeoAccess) Reset() {
 	*x = GeoAccess{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[30]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4364,7 +4702,7 @@ func (x *GeoAccess) String() string {
 func (*GeoAccess) ProtoMessage() {}
 
 func (x *GeoAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[30]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4377,7 +4715,7 @@ func (x *GeoAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GeoAccess.ProtoReflect.Descriptor instead.
 func (*GeoAccess) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{30}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *GeoAccess) GetAllowOnly() bool {
@@ -4437,7 +4775,7 @@ type WebSocketAccess struct {
 
 func (x *WebSocketAccess) Reset() {
 	*x = WebSocketAccess{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[31]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4449,7 +4787,7 @@ func (x *WebSocketAccess) String() string {
 func (*WebSocketAccess) ProtoMessage() {}
 
 func (x *WebSocketAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[31]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4462,7 +4800,7 @@ func (x *WebSocketAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebSocketAccess.ProtoReflect.Descriptor instead.
 func (*WebSocketAccess) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{31}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *WebSocketAccess) GetOrigins() []string {
@@ -4503,7 +4841,7 @@ type SecurityHeaders struct {
 
 func (x *SecurityHeaders) Reset() {
 	*x = SecurityHeaders{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[32]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4515,7 +4853,7 @@ func (x *SecurityHeaders) String() string {
 func (*SecurityHeaders) ProtoMessage() {}
 
 func (x *SecurityHeaders) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[32]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4528,7 +4866,7 @@ func (x *SecurityHeaders) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SecurityHeaders.ProtoReflect.Descriptor instead.
 func (*SecurityHeaders) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{32}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SecurityHeaders) GetNosniff() bool {
@@ -4592,7 +4930,7 @@ type ClientCertificate struct {
 
 func (x *ClientCertificate) Reset() {
 	*x = ClientCertificate{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[33]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4604,7 +4942,7 @@ func (x *ClientCertificate) String() string {
 func (*ClientCertificate) ProtoMessage() {}
 
 func (x *ClientCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[33]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4617,7 +4955,7 @@ func (x *ClientCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientCertificate.ProtoReflect.Descriptor instead.
 func (*ClientCertificate) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{33}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ClientCertificate) GetMode() ClientCertificateMode {
@@ -4663,7 +5001,7 @@ type PurgeMethod struct {
 
 func (x *PurgeMethod) Reset() {
 	*x = PurgeMethod{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[34]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4675,7 +5013,7 @@ func (x *PurgeMethod) String() string {
 func (*PurgeMethod) ProtoMessage() {}
 
 func (x *PurgeMethod) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[34]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4688,7 +5026,7 @@ func (x *PurgeMethod) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeMethod.ProtoReflect.Descriptor instead.
 func (*PurgeMethod) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{34}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PurgeMethod) GetCredentialId() string {
@@ -4727,7 +5065,7 @@ type Maintenance struct {
 
 func (x *Maintenance) Reset() {
 	*x = Maintenance{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[35]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4739,7 +5077,7 @@ func (x *Maintenance) String() string {
 func (*Maintenance) ProtoMessage() {}
 
 func (x *Maintenance) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[35]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4752,7 +5090,7 @@ func (x *Maintenance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Maintenance.ProtoReflect.Descriptor instead.
 func (*Maintenance) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{35}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Maintenance) GetTemplate() string {
@@ -4801,7 +5139,7 @@ type Charset struct {
 
 func (x *Charset) Reset() {
 	*x = Charset{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[36]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4813,7 +5151,7 @@ func (x *Charset) String() string {
 func (*Charset) ProtoMessage() {}
 
 func (x *Charset) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[36]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4826,7 +5164,7 @@ func (x *Charset) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Charset.ProtoReflect.Descriptor instead.
 func (*Charset) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{36}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *Charset) GetName() string {
@@ -4869,7 +5207,7 @@ type BulkRedirect struct {
 
 func (x *BulkRedirect) Reset() {
 	*x = BulkRedirect{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[37]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4881,7 +5219,7 @@ func (x *BulkRedirect) String() string {
 func (*BulkRedirect) ProtoMessage() {}
 
 func (x *BulkRedirect) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[37]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4894,7 +5232,7 @@ func (x *BulkRedirect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkRedirect.ProtoReflect.Descriptor instead.
 func (*BulkRedirect) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{37}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *BulkRedirect) GetSource() string {
@@ -4949,7 +5287,7 @@ type SiteErrorPages struct {
 
 func (x *SiteErrorPages) Reset() {
 	*x = SiteErrorPages{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[38]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4961,7 +5299,7 @@ func (x *SiteErrorPages) String() string {
 func (*SiteErrorPages) ProtoMessage() {}
 
 func (x *SiteErrorPages) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[38]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4974,7 +5312,7 @@ func (x *SiteErrorPages) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteErrorPages.ProtoReflect.Descriptor instead.
 func (*SiteErrorPages) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{38}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SiteErrorPages) GetPages() []*ErrorPage {
@@ -5017,7 +5355,7 @@ type ErrorPage struct {
 
 func (x *ErrorPage) Reset() {
 	*x = ErrorPage{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[39]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5029,7 +5367,7 @@ func (x *ErrorPage) String() string {
 func (*ErrorPage) ProtoMessage() {}
 
 func (x *ErrorPage) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[39]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5042,7 +5380,7 @@ func (x *ErrorPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorPage.ProtoReflect.Descriptor instead.
 func (*ErrorPage) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{39}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ErrorPage) GetStatus() uint32 {
@@ -5087,7 +5425,7 @@ type PlatformErrorPages struct {
 
 func (x *PlatformErrorPages) Reset() {
 	*x = PlatformErrorPages{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[40]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5099,7 +5437,7 @@ func (x *PlatformErrorPages) String() string {
 func (*PlatformErrorPages) ProtoMessage() {}
 
 func (x *PlatformErrorPages) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[40]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5112,7 +5450,7 @@ func (x *PlatformErrorPages) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlatformErrorPages.ProtoReflect.Descriptor instead.
 func (*PlatformErrorPages) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{40}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PlatformErrorPages) GetUnknownHost() string {
@@ -5145,7 +5483,7 @@ type OfflineHost struct {
 
 func (x *OfflineHost) Reset() {
 	*x = OfflineHost{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[41]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5157,7 +5495,7 @@ func (x *OfflineHost) String() string {
 func (*OfflineHost) ProtoMessage() {}
 
 func (x *OfflineHost) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[41]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5170,7 +5508,7 @@ func (x *OfflineHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OfflineHost.ProtoReflect.Descriptor instead.
 func (*OfflineHost) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{41}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *OfflineHost) GetName() string {
@@ -5217,14 +5555,16 @@ type SiteWaf struct {
 	// Exclusions by path or by target, at most 100, in the site's order (the
 	// site-wide ones without targets are in excluded_rule_ids). Added in
 	// v0.29.0 (feature waf-v2).
-	Exclusions    []*WafExclusion `protobuf:"bytes,6,rep,name=exclusions,proto3" json:"exclusions,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Exclusions []*WafExclusion `protobuf:"bytes,6,rep,name=exclusions,proto3" json:"exclusions,omitempty"`
+	// Absent for inheritance. Requires the exact catalog capability.
+	CategoryPolicy *WafCategoryPolicy `protobuf:"bytes,7,opt,name=category_policy,json=categoryPolicy,proto3" json:"category_policy,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SiteWaf) Reset() {
 	*x = SiteWaf{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[42]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5236,7 +5576,7 @@ func (x *SiteWaf) String() string {
 func (*SiteWaf) ProtoMessage() {}
 
 func (x *SiteWaf) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[42]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5249,7 +5589,7 @@ func (x *SiteWaf) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteWaf.ProtoReflect.Descriptor instead.
 func (*SiteWaf) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{42}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SiteWaf) GetMode() string {
@@ -5294,6 +5634,121 @@ func (x *SiteWaf) GetExclusions() []*WafExclusion {
 	return nil
 }
 
+func (x *SiteWaf) GetCategoryPolicy() *WafCategoryPolicy {
+	if x != nil {
+		return x.CategoryPolicy
+	}
+	return nil
+}
+
+// WafCategoryPolicy selects inbound detections from a pinned CRS catalog.
+type WafCategoryPolicy struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	CatalogVersion string                 `protobuf:"bytes,1,opt,name=catalog_version,json=catalogVersion,proto3" json:"catalog_version,omitempty"`
+	// Unique categories in ascending ASCII order.
+	Overrides     []*WafCategoryOverride `protobuf:"bytes,2,rep,name=overrides,proto3" json:"overrides,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WafCategoryPolicy) Reset() {
+	*x = WafCategoryPolicy{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WafCategoryPolicy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WafCategoryPolicy) ProtoMessage() {}
+
+func (x *WafCategoryPolicy) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WafCategoryPolicy.ProtoReflect.Descriptor instead.
+func (*WafCategoryPolicy) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *WafCategoryPolicy) GetCatalogVersion() string {
+	if x != nil {
+		return x.CatalogVersion
+	}
+	return ""
+}
+
+func (x *WafCategoryPolicy) GetOverrides() []*WafCategoryOverride {
+	if x != nil {
+		return x.Overrides
+	}
+	return nil
+}
+
+// WafCategoryOverride affects one category without changing site defaults.
+type WafCategoryOverride struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Category string                 `protobuf:"bytes,1,opt,name=category,proto3" json:"category,omitempty"`
+	// standard (PL1), strict (PL1+2), observe (site PL, log without scoring).
+	Mode          string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WafCategoryOverride) Reset() {
+	*x = WafCategoryOverride{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WafCategoryOverride) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WafCategoryOverride) ProtoMessage() {}
+
+func (x *WafCategoryOverride) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WafCategoryOverride.ProtoReflect.Descriptor instead.
+func (*WafCategoryOverride) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *WafCategoryOverride) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *WafCategoryOverride) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
 // WafExclusion removes CRS rules for the requests of a path, or only some of
 // their targets. The node matches path against the client's normalized path
 // ($uri, before rewrites; a signed URL's signature removed): exact or as a
@@ -5318,7 +5773,7 @@ type WafExclusion struct {
 
 func (x *WafExclusion) Reset() {
 	*x = WafExclusion{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[43]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5330,7 +5785,7 @@ func (x *WafExclusion) String() string {
 func (*WafExclusion) ProtoMessage() {}
 
 func (x *WafExclusion) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[43]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5343,7 +5798,7 @@ func (x *WafExclusion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WafExclusion.ProtoReflect.Descriptor instead.
 func (*WafExclusion) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{43}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *WafExclusion) GetPath() string {
@@ -5417,7 +5872,7 @@ type SiteProtection struct {
 	// answers within 600 seconds; 0 off, else 3-100.
 	FailureThreshold  uint32 `protobuf:"varint,10,opt,name=failure_threshold,json=failureThreshold,proto3" json:"failure_threshold,omitempty"`
 	FailureBanSeconds uint32 `protobuf:"varint,11,opt,name=failure_ban_seconds,json=failureBanSeconds,proto3" json:"failure_ban_seconds,omitempty"`
-	// Third-party widget of the interactive challenge (level 4); unset means
+	// Provider of the interactive challenge (level 4); unset means
 	// the built-in image captcha. Added in v1.9.0 (feature
 	// challenge-v3).
 	Interactive   *ChallengeProvider `protobuf:"bytes,12,opt,name=interactive,proto3" json:"interactive,omitempty"`
@@ -5427,7 +5882,7 @@ type SiteProtection struct {
 
 func (x *SiteProtection) Reset() {
 	*x = SiteProtection{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[44]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5439,7 +5894,7 @@ func (x *SiteProtection) String() string {
 func (*SiteProtection) ProtoMessage() {}
 
 func (x *SiteProtection) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[44]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5452,7 +5907,7 @@ func (x *SiteProtection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteProtection.ProtoReflect.Descriptor instead.
 func (*SiteProtection) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{44}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *SiteProtection) GetUnderAttack() bool {
@@ -5539,8 +5994,8 @@ func (x *SiteProtection) GetInteractive() *ChallengeProvider {
 	return nil
 }
 
-// ChallengeProvider is a third-party CAPTCHA widget of a site's interactive
-// challenge. The secret travels as an OriginCredential (access_key_id
+// ChallengeProvider configures an interactive challenge. For third-party
+// widgets the secret travels as an OriginCredential (access_key_id
 // empty, secret_access_key a JSON document of the kind's secret fields) and
 // never in NodeConfig; the agent verifies answers with the provider. When
 // the provider cannot be reached (timeout, network or server error) or the
@@ -5549,7 +6004,7 @@ func (x *SiteProtection) GetInteractive() *ChallengeProvider {
 type ChallengeProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// turnstile, recaptcha_v2, recaptcha_v3, recaptcha_enterprise, tencent,
-	// aliyun or geetest; anything else rejects the configuration.
+	// aliyun, geetest or builtin (challenge-v4); reject any other kind.
 	Kind string `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Public key of the widget: the Turnstile or reCAPTCHA site key, the
 	// Tencent CaptchaAppId, the Alibaba Cloud SceneId or the GeeTest
@@ -5565,15 +6020,21 @@ type ChallengeProvider struct {
 	ProjectId string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	// aliyun: the region of the service, cn (cn-shanghai) or sgp
 	// (ap-southeast-1); and the identity prefix of the account.
-	Region        string `protobuf:"bytes,7,opt,name=region,proto3" json:"region,omitempty"`
-	Prefix        string `protobuf:"bytes,8,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Region string `protobuf:"bytes,7,opt,name=region,proto3" json:"region,omitempty"`
+	Prefix string `protobuf:"bytes,8,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	// Only for builtin (challenge-v4): slider, click or rotate. Fields 2-8
+	// must be empty. The original image captcha still omits interactive.
+	BuiltinKind string `protobuf:"bytes,9,opt,name=builtin_kind,json=builtinKind,proto3" json:"builtin_kind,omitempty"`
+	// Only for builtin: image or pow_high, both level 4. Never substitute a
+	// weaker challenge. Invalid combinations reject the configuration.
+	Alternative   string `protobuf:"bytes,10,opt,name=alternative,proto3" json:"alternative,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChallengeProvider) Reset() {
 	*x = ChallengeProvider{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[45]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5585,7 +6046,7 @@ func (x *ChallengeProvider) String() string {
 func (*ChallengeProvider) ProtoMessage() {}
 
 func (x *ChallengeProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[45]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5598,7 +6059,7 @@ func (x *ChallengeProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChallengeProvider.ProtoReflect.Descriptor instead.
 func (*ChallengeProvider) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{45}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ChallengeProvider) GetKind() string {
@@ -5657,6 +6118,20 @@ func (x *ChallengeProvider) GetPrefix() string {
 	return ""
 }
 
+func (x *ChallengeProvider) GetBuiltinKind() string {
+	if x != nil {
+		return x.BuiltinKind
+	}
+	return ""
+}
+
+func (x *ChallengeProvider) GetAlternative() string {
+	if x != nil {
+		return x.Alternative
+	}
+	return ""
+}
+
 // ChallengeText is plain text (no control characters, at most 200
 // characters each); nodes escape it.
 type ChallengeText struct {
@@ -5671,7 +6146,7 @@ type ChallengeText struct {
 
 func (x *ChallengeText) Reset() {
 	*x = ChallengeText{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[46]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5683,7 +6158,7 @@ func (x *ChallengeText) String() string {
 func (*ChallengeText) ProtoMessage() {}
 
 func (x *ChallengeText) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[46]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5696,7 +6171,7 @@ func (x *ChallengeText) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChallengeText.ProtoReflect.Descriptor instead.
 func (*ChallengeText) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{46}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ChallengeText) GetTitleZh() string {
@@ -5759,7 +6234,7 @@ type CcPolicy struct {
 
 func (x *CcPolicy) Reset() {
 	*x = CcPolicy{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[47]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5771,7 +6246,7 @@ func (x *CcPolicy) String() string {
 func (*CcPolicy) ProtoMessage() {}
 
 func (x *CcPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[47]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5784,7 +6259,7 @@ func (x *CcPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CcPolicy.ProtoReflect.Descriptor instead.
 func (*CcPolicy) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{47}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CcPolicy) GetEnabled() bool {
@@ -5883,7 +6358,7 @@ type PlatformProtection struct {
 
 func (x *PlatformProtection) Reset() {
 	*x = PlatformProtection{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[48]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5895,7 +6370,7 @@ func (x *PlatformProtection) String() string {
 func (*PlatformProtection) ProtoMessage() {}
 
 func (x *PlatformProtection) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[48]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5908,7 +6383,7 @@ func (x *PlatformProtection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlatformProtection.ProtoReflect.Descriptor instead.
 func (*PlatformProtection) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{48}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *PlatformProtection) GetUnderAttack() bool {
@@ -5938,7 +6413,7 @@ type SessionTicketKeyRef struct {
 
 func (x *SessionTicketKeyRef) Reset() {
 	*x = SessionTicketKeyRef{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[49]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5950,7 +6425,7 @@ func (x *SessionTicketKeyRef) String() string {
 func (*SessionTicketKeyRef) ProtoMessage() {}
 
 func (x *SessionTicketKeyRef) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[49]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5963,7 +6438,7 @@ func (x *SessionTicketKeyRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionTicketKeyRef.ProtoReflect.Descriptor instead.
 func (*SessionTicketKeyRef) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{49}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SessionTicketKeyRef) GetId() string {
@@ -5992,7 +6467,7 @@ type ChallengeKeyRef struct {
 
 func (x *ChallengeKeyRef) Reset() {
 	*x = ChallengeKeyRef{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[50]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6004,7 +6479,7 @@ func (x *ChallengeKeyRef) String() string {
 func (*ChallengeKeyRef) ProtoMessage() {}
 
 func (x *ChallengeKeyRef) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[50]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6017,7 +6492,7 @@ func (x *ChallengeKeyRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChallengeKeyRef.ProtoReflect.Descriptor instead.
 func (*ChallengeKeyRef) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{50}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ChallengeKeyRef) GetId() string {
@@ -6086,7 +6561,7 @@ type RuleExpression struct {
 
 func (x *RuleExpression) Reset() {
 	*x = RuleExpression{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[51]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6098,7 +6573,7 @@ func (x *RuleExpression) String() string {
 func (*RuleExpression) ProtoMessage() {}
 
 func (x *RuleExpression) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[51]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6111,7 +6586,7 @@ func (x *RuleExpression) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleExpression.ProtoReflect.Descriptor instead.
 func (*RuleExpression) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{51}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *RuleExpression) GetOp() string {
@@ -6264,7 +6739,7 @@ type RuleAction struct {
 
 func (x *RuleAction) Reset() {
 	*x = RuleAction{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[52]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6276,7 +6751,7 @@ func (x *RuleAction) String() string {
 func (*RuleAction) ProtoMessage() {}
 
 func (x *RuleAction) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[52]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6289,7 +6764,7 @@ func (x *RuleAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleAction.ProtoReflect.Descriptor instead.
 func (*RuleAction) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{52}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *RuleAction) GetKind() string {
@@ -6610,7 +7085,7 @@ type QueryParam struct {
 
 func (x *QueryParam) Reset() {
 	*x = QueryParam{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[53]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6622,7 +7097,7 @@ func (x *QueryParam) String() string {
 func (*QueryParam) ProtoMessage() {}
 
 func (x *QueryParam) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[53]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6635,7 +7110,7 @@ func (x *QueryParam) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryParam.ProtoReflect.Descriptor instead.
 func (*QueryParam) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{53}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *QueryParam) GetName() string {
@@ -6675,7 +7150,7 @@ type EdgeRule struct {
 
 func (x *EdgeRule) Reset() {
 	*x = EdgeRule{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[54]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6687,7 +7162,7 @@ func (x *EdgeRule) String() string {
 func (*EdgeRule) ProtoMessage() {}
 
 func (x *EdgeRule) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[54]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6700,7 +7175,7 @@ func (x *EdgeRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EdgeRule.ProtoReflect.Descriptor instead.
 func (*EdgeRule) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{54}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *EdgeRule) GetId() string {
@@ -6745,7 +7220,7 @@ type IpList struct {
 
 func (x *IpList) Reset() {
 	*x = IpList{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[55]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6757,7 +7232,7 @@ func (x *IpList) String() string {
 func (*IpList) ProtoMessage() {}
 
 func (x *IpList) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[55]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6770,7 +7245,7 @@ func (x *IpList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IpList.ProtoReflect.Descriptor instead.
 func (*IpList) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{55}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *IpList) GetId() string {
@@ -6857,7 +7332,7 @@ type TlsOptions struct {
 
 func (x *TlsOptions) Reset() {
 	*x = TlsOptions{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[56]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6869,7 +7344,7 @@ func (x *TlsOptions) String() string {
 func (*TlsOptions) ProtoMessage() {}
 
 func (x *TlsOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[56]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6882,7 +7357,7 @@ func (x *TlsOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TlsOptions.ProtoReflect.Descriptor instead.
 func (*TlsOptions) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{56}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *TlsOptions) GetForceHttps() bool {
@@ -7073,7 +7548,7 @@ type HttpChallenge struct {
 
 func (x *HttpChallenge) Reset() {
 	*x = HttpChallenge{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[57]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7085,7 +7560,7 @@ func (x *HttpChallenge) String() string {
 func (*HttpChallenge) ProtoMessage() {}
 
 func (x *HttpChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[57]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7098,7 +7573,7 @@ func (x *HttpChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HttpChallenge.ProtoReflect.Descriptor instead.
 func (*HttpChallenge) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{57}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *HttpChallenge) GetDomain() string {
@@ -7153,7 +7628,7 @@ type CacheKeyPolicy struct {
 
 func (x *CacheKeyPolicy) Reset() {
 	*x = CacheKeyPolicy{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[58]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7165,7 +7640,7 @@ func (x *CacheKeyPolicy) String() string {
 func (*CacheKeyPolicy) ProtoMessage() {}
 
 func (x *CacheKeyPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[58]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7178,7 +7653,7 @@ func (x *CacheKeyPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheKeyPolicy.ProtoReflect.Descriptor instead.
 func (*CacheKeyPolicy) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{58}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *CacheKeyPolicy) GetQuery() CacheKeyQuery {
@@ -7266,7 +7741,7 @@ type Domain struct {
 
 func (x *Domain) Reset() {
 	*x = Domain{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[59]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7278,7 +7753,7 @@ func (x *Domain) String() string {
 func (*Domain) ProtoMessage() {}
 
 func (x *Domain) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[59]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7291,7 +7766,7 @@ func (x *Domain) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Domain.ProtoReflect.Descriptor instead.
 func (*Domain) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{59}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Domain) GetName() string {
@@ -7376,14 +7851,19 @@ type OriginPool struct {
 	// ORIGIN_TLS_TRUST_ORIGIN_CA requires NodeConfig.origin_ca, skip_tls_verify
 	// false and no S3 origin in the pool. Connections are reused only by
 	// requests with the same trust. Added in v1.3.0 (feature origin-ca-v1).
-	TlsTrust      OriginTlsTrust `protobuf:"varint,14,opt,name=tls_trust,json=tlsTrust,proto3,enum=edgeweir.node.v1.OriginTlsTrust" json:"tls_trust,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	TlsTrust OriginTlsTrust `protobuf:"varint,14,opt,name=tls_trust,json=tlsTrust,proto3,enum=edgeweir.node.v1.OriginTlsTrust" json:"tls_trust,omitempty"`
+	// stream-policies-v1. Empty retains normal proxy behaviour. At most 32.
+	// Match the routed host, method and effective path after rewrites, before
+	// cache lookup or body reads. Exact wins, then longest segment prefix.
+	// Internal endpoints, ACME, upgrades and native gRPC take precedence.
+	StreamPolicies []*StreamPolicy `protobuf:"bytes,15,rep,name=stream_policies,json=streamPolicies,proto3" json:"stream_policies,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *OriginPool) Reset() {
 	*x = OriginPool{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[60]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7395,7 +7875,7 @@ func (x *OriginPool) String() string {
 func (*OriginPool) ProtoMessage() {}
 
 func (x *OriginPool) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[60]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7408,7 +7888,7 @@ func (x *OriginPool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OriginPool.ProtoReflect.Descriptor instead.
 func (*OriginPool) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{60}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *OriginPool) GetId() string {
@@ -7509,6 +7989,13 @@ func (x *OriginPool) GetTlsTrust() OriginTlsTrust {
 	return OriginTlsTrust_ORIGIN_TLS_TRUST_UNSPECIFIED
 }
 
+func (x *OriginPool) GetStreamPolicies() []*StreamPolicy {
+	if x != nil {
+		return x.StreamPolicies
+	}
+	return nil
+}
+
 // ActiveHealthCheck probes every origin of the pool from each node, honoring
 // the origin address policy (special-purpose addresses outside
 // NodeConfig.origin_allowed_cidrs are refused, also as DNS answers). An
@@ -7552,7 +8039,7 @@ type ActiveHealthCheck struct {
 
 func (x *ActiveHealthCheck) Reset() {
 	*x = ActiveHealthCheck{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[61]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7564,7 +8051,7 @@ func (x *ActiveHealthCheck) String() string {
 func (*ActiveHealthCheck) ProtoMessage() {}
 
 func (x *ActiveHealthCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[61]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7577,7 +8064,7 @@ func (x *ActiveHealthCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActiveHealthCheck.ProtoReflect.Descriptor instead.
 func (*ActiveHealthCheck) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{61}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *ActiveHealthCheck) GetPath() string {
@@ -7673,7 +8160,7 @@ type SessionAffinity struct {
 
 func (x *SessionAffinity) Reset() {
 	*x = SessionAffinity{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[62]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7685,7 +8172,7 @@ func (x *SessionAffinity) String() string {
 func (*SessionAffinity) ProtoMessage() {}
 
 func (x *SessionAffinity) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[62]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7698,7 +8185,7 @@ func (x *SessionAffinity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionAffinity.ProtoReflect.Descriptor instead.
 func (*SessionAffinity) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{62}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *SessionAffinity) GetTtlSeconds() uint32 {
@@ -7723,7 +8210,7 @@ type PassiveHealthCheck struct {
 
 func (x *PassiveHealthCheck) Reset() {
 	*x = PassiveHealthCheck{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[63]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7735,7 +8222,7 @@ func (x *PassiveHealthCheck) String() string {
 func (*PassiveHealthCheck) ProtoMessage() {}
 
 func (x *PassiveHealthCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[63]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7748,7 +8235,7 @@ func (x *PassiveHealthCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PassiveHealthCheck.ProtoReflect.Descriptor instead.
 func (*PassiveHealthCheck) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{63}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PassiveHealthCheck) GetMaxFails() uint32 {
@@ -7785,7 +8272,7 @@ type OriginConnection struct {
 
 func (x *OriginConnection) Reset() {
 	*x = OriginConnection{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[64]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7797,7 +8284,7 @@ func (x *OriginConnection) String() string {
 func (*OriginConnection) ProtoMessage() {}
 
 func (x *OriginConnection) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[64]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7810,7 +8297,7 @@ func (x *OriginConnection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OriginConnection.ProtoReflect.Descriptor instead.
 func (*OriginConnection) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{64}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *OriginConnection) GetConnectTimeoutMs() uint32 {
@@ -7887,13 +8374,15 @@ type Origin struct {
 	// "PROXY UNKNOWN" or the LOCAL command. Not for S3 origins. Added in
 	// v1.6.0 (feature origin-proxy-protocol-v1).
 	ProxyProtocolVersion uint32 `protobuf:"varint,11,opt,name=proxy_protocol_version,json=proxyProtocolVersion,proto3" json:"proxy_protocol_version,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Native Huawei OBS, mutually exclusive with s3. Requires origin-obs-v1.
+	Obs           *ObsAuth `protobuf:"bytes,12,opt,name=obs,proto3" json:"obs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Origin) Reset() {
 	*x = Origin{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[65]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7905,7 +8394,7 @@ func (x *Origin) String() string {
 func (*Origin) ProtoMessage() {}
 
 func (x *Origin) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[65]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7918,7 +8407,7 @@ func (x *Origin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Origin.ProtoReflect.Descriptor instead.
 func (*Origin) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{65}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *Origin) GetId() string {
@@ -7998,6 +8487,98 @@ func (x *Origin) GetProxyProtocolVersion() uint32 {
 	return 0
 }
 
+func (x *Origin) GetObs() *ObsAuth {
+	if x != nil {
+		return x.Obs
+	}
+	return nil
+}
+
+// Credentials are delivered separately over mTLS.
+type ObsAuth struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Bucket            string                 `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	Region            string                 `protobuf:"bytes,2,opt,name=region,proto3" json:"region,omitempty"`
+	Prefix            string                 `protobuf:"bytes,3,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	DefaultObject     string                 `protobuf:"bytes,4,opt,name=default_object,json=defaultObject,proto3" json:"default_object,omitempty"`
+	CredentialId      string                 `protobuf:"bytes,5,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	CredentialVersion uint64                 `protobuf:"varint,6,opt,name=credential_version,json=credentialVersion,proto3" json:"credential_version,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ObsAuth) Reset() {
+	*x = ObsAuth{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ObsAuth) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ObsAuth) ProtoMessage() {}
+
+func (x *ObsAuth) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ObsAuth.ProtoReflect.Descriptor instead.
+func (*ObsAuth) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *ObsAuth) GetBucket() string {
+	if x != nil {
+		return x.Bucket
+	}
+	return ""
+}
+
+func (x *ObsAuth) GetRegion() string {
+	if x != nil {
+		return x.Region
+	}
+	return ""
+}
+
+func (x *ObsAuth) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *ObsAuth) GetDefaultObject() string {
+	if x != nil {
+		return x.DefaultObject
+	}
+	return ""
+}
+
+func (x *ObsAuth) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *ObsAuth) GetCredentialVersion() uint64 {
+	if x != nil {
+		return x.CredentialVersion
+	}
+	return 0
+}
+
 // S3Auth references the credential used to sign requests to an S3-compatible
 // origin. The secret itself is never part of the configuration; nodes fetch
 // it with NodeService.GetOriginCredentials over mutual TLS.
@@ -8018,7 +8599,7 @@ type S3Auth struct {
 
 func (x *S3Auth) Reset() {
 	*x = S3Auth{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[66]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8030,7 +8611,7 @@ func (x *S3Auth) String() string {
 func (*S3Auth) ProtoMessage() {}
 
 func (x *S3Auth) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[66]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8043,7 +8624,7 @@ func (x *S3Auth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3Auth.ProtoReflect.Descriptor instead.
 func (*S3Auth) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{66}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *S3Auth) GetRegion() string {
@@ -8110,7 +8691,7 @@ type CacheRule struct {
 
 func (x *CacheRule) Reset() {
 	*x = CacheRule{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[67]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8122,7 +8703,7 @@ func (x *CacheRule) String() string {
 func (*CacheRule) ProtoMessage() {}
 
 func (x *CacheRule) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[67]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8135,7 +8716,7 @@ func (x *CacheRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheRule.ProtoReflect.Descriptor instead.
 func (*CacheRule) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{67}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CacheRule) GetId() string {
@@ -8249,7 +8830,7 @@ type CacheRuleMatch struct {
 
 func (x *CacheRuleMatch) Reset() {
 	*x = CacheRuleMatch{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[68]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8261,7 +8842,7 @@ func (x *CacheRuleMatch) String() string {
 func (*CacheRuleMatch) ProtoMessage() {}
 
 func (x *CacheRuleMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[68]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8274,7 +8855,7 @@ func (x *CacheRuleMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CacheRuleMatch.ProtoReflect.Descriptor instead.
 func (*CacheRuleMatch) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{68}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *CacheRuleMatch) GetPathPrefixes() []string {
@@ -8346,7 +8927,7 @@ type CertificateRef struct {
 
 func (x *CertificateRef) Reset() {
 	*x = CertificateRef{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[69]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8358,7 +8939,7 @@ func (x *CertificateRef) String() string {
 func (*CertificateRef) ProtoMessage() {}
 
 func (x *CertificateRef) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[69]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8371,7 +8952,7 @@ func (x *CertificateRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CertificateRef.ProtoReflect.Descriptor instead.
 func (*CertificateRef) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{69}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *CertificateRef) GetId() string {
@@ -8426,7 +9007,7 @@ type TieredCache struct {
 
 func (x *TieredCache) Reset() {
 	*x = TieredCache{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[70]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8438,7 +9019,7 @@ func (x *TieredCache) String() string {
 func (*TieredCache) ProtoMessage() {}
 
 func (x *TieredCache) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[70]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8451,7 +9032,7 @@ func (x *TieredCache) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TieredCache.ProtoReflect.Descriptor instead.
 func (*TieredCache) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{70}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *TieredCache) GetPort() uint32 {
@@ -8496,7 +9077,7 @@ type TierNode struct {
 
 func (x *TierNode) Reset() {
 	*x = TierNode{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[71]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8508,7 +9089,7 @@ func (x *TierNode) String() string {
 func (*TierNode) ProtoMessage() {}
 
 func (x *TierNode) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[71]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8521,7 +9102,7 @@ func (x *TierNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TierNode.ProtoReflect.Descriptor instead.
 func (*TierNode) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{71}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *TierNode) GetId() string {
@@ -8552,7 +9133,7 @@ type TierPlan struct {
 
 func (x *TierPlan) Reset() {
 	*x = TierPlan{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[72]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8564,7 +9145,7 @@ func (x *TierPlan) String() string {
 func (*TierPlan) ProtoMessage() {}
 
 func (x *TierPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[72]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8577,7 +9158,7 @@ func (x *TierPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TierPlan.ProtoReflect.Descriptor instead.
 func (*TierPlan) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{72}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *TierPlan) GetId() string {
@@ -8609,7 +9190,7 @@ type TierHop struct {
 
 func (x *TierHop) Reset() {
 	*x = TierHop{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[73]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8621,7 +9202,7 @@ func (x *TierHop) String() string {
 func (*TierHop) ProtoMessage() {}
 
 func (x *TierHop) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[73]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8634,7 +9215,7 @@ func (x *TierHop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TierHop.ProtoReflect.Descriptor instead.
 func (*TierHop) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{73}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *TierHop) GetNodeId() string {
@@ -8651,21 +9232,25 @@ func (x *TierHop) GetUpperNodeIds() []string {
 	return nil
 }
 
-// TierLatencyTarget is an origin address and port the nodes measure.
+// TierLatencyTarget names a TCP endpoint. Directed targets are leased via ReportStatus only.
 type TierLatencyTarget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// [A-Za-z0-9_-]{1,64}.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Host name or IP literal (the origin's address).
-	Host          string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
-	Port          uint32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	Host string `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"`
+	Port uint32 `protobuf:"varint,3,opt,name=port,proto3" json:"port,omitempty"`
+	// Empty for an origin. Otherwise the upper node at the tier mTLS port.
+	UpperNodeId string `protobuf:"bytes,4,opt,name=upper_node_id,json=upperNodeId,proto3" json:"upper_node_id,omitempty"`
+	// Opaque measurement scope, echoed by tier-path-v1 agents.
+	PlanVersion   string `protobuf:"bytes,5,opt,name=plan_version,json=planVersion,proto3" json:"plan_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TierLatencyTarget) Reset() {
 	*x = TierLatencyTarget{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[74]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8677,7 +9262,7 @@ func (x *TierLatencyTarget) String() string {
 func (*TierLatencyTarget) ProtoMessage() {}
 
 func (x *TierLatencyTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[74]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8690,7 +9275,7 @@ func (x *TierLatencyTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TierLatencyTarget.ProtoReflect.Descriptor instead.
 func (*TierLatencyTarget) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{74}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *TierLatencyTarget) GetId() string {
@@ -8712,6 +9297,20 @@ func (x *TierLatencyTarget) GetPort() uint32 {
 		return x.Port
 	}
 	return 0
+}
+
+func (x *TierLatencyTarget) GetUpperNodeId() string {
+	if x != nil {
+		return x.UpperNodeId
+	}
+	return ""
+}
+
+func (x *TierLatencyTarget) GetPlanVersion() string {
+	if x != nil {
+		return x.PlanVersion
+	}
+	return ""
 }
 
 // Extension is one installed node extension (format
@@ -8764,7 +9363,7 @@ type Extension struct {
 
 func (x *Extension) Reset() {
 	*x = Extension{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[75]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8776,7 +9375,7 @@ func (x *Extension) String() string {
 func (*Extension) ProtoMessage() {}
 
 func (x *Extension) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[75]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8789,7 +9388,7 @@ func (x *Extension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Extension.ProtoReflect.Descriptor instead.
 func (*Extension) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{75}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *Extension) GetId() string {
@@ -8925,7 +9524,7 @@ type ExtensionListener struct {
 
 func (x *ExtensionListener) Reset() {
 	*x = ExtensionListener{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[76]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8937,7 +9536,7 @@ func (x *ExtensionListener) String() string {
 func (*ExtensionListener) ProtoMessage() {}
 
 func (x *ExtensionListener) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[76]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8950,7 +9549,7 @@ func (x *ExtensionListener) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionListener.ProtoReflect.Descriptor instead.
 func (*ExtensionListener) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{76}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *ExtensionListener) GetName() string {
@@ -9006,7 +9605,7 @@ type ExtensionSharedDict struct {
 
 func (x *ExtensionSharedDict) Reset() {
 	*x = ExtensionSharedDict{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[77]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9018,7 +9617,7 @@ func (x *ExtensionSharedDict) String() string {
 func (*ExtensionSharedDict) ProtoMessage() {}
 
 func (x *ExtensionSharedDict) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[77]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9031,7 +9630,7 @@ func (x *ExtensionSharedDict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionSharedDict.ProtoReflect.Descriptor instead.
 func (*ExtensionSharedDict) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{77}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ExtensionSharedDict) GetName() string {
@@ -9063,7 +9662,7 @@ type SiteExtension struct {
 
 func (x *SiteExtension) Reset() {
 	*x = SiteExtension{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[78]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9075,7 +9674,7 @@ func (x *SiteExtension) String() string {
 func (*SiteExtension) ProtoMessage() {}
 
 func (x *SiteExtension) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[78]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9088,7 +9687,7 @@ func (x *SiteExtension) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteExtension.ProtoReflect.Descriptor instead.
 func (*SiteExtension) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{78}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *SiteExtension) GetId() string {
@@ -9126,7 +9725,7 @@ type ExtensionDataItem struct {
 
 func (x *ExtensionDataItem) Reset() {
 	*x = ExtensionDataItem{}
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[79]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9138,7 +9737,7 @@ func (x *ExtensionDataItem) String() string {
 func (*ExtensionDataItem) ProtoMessage() {}
 
 func (x *ExtensionDataItem) ProtoReflect() protoreflect.Message {
-	mi := &file_edgeweir_node_v1_config_proto_msgTypes[79]
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9151,7 +9750,7 @@ func (x *ExtensionDataItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExtensionDataItem.ProtoReflect.Descriptor instead.
 func (*ExtensionDataItem) Descriptor() ([]byte, []int) {
-	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{79}
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ExtensionDataItem) GetName() string {
@@ -9171,6 +9770,116 @@ func (x *ExtensionDataItem) GetSha256() string {
 func (x *ExtensionDataItem) GetSize() uint64 {
 	if x != nil {
 		return x.Size
+	}
+	return 0
+}
+
+// StreamPolicy controls both proxy hops. An unbuffered response cannot
+// use slice, whole-body transformations or delayed compression. Never
+// retry a non-replayable request or splice errors into a started stream.
+type StreamPolicy struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exact lowercase ASCII host bound to this site.
+	Host string `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	// Exactly one canonical absolute path. A prefix matches itself and
+	// descendants separated by /, with / matching every ordinary path.
+	Path       string   `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	PathPrefix string   `protobuf:"bytes,3,opt,name=path_prefix,json=pathPrefix,proto3" json:"path_prefix,omitempty"`
+	Methods    []string `protobuf:"bytes,4,rep,name=methods,proto3" json:"methods,omitempty"`
+	// False is incompatible with any required request body read.
+	RequestBuffering  bool `protobuf:"varint,5,opt,name=request_buffering,json=requestBuffering,proto3" json:"request_buffering,omitempty"`
+	ResponseBuffering bool `protobuf:"varint,6,opt,name=response_buffering,json=responseBuffering,proto3" json:"response_buffering,omitempty"`
+	// Mandatory if either buffer is off. Skip all cache reads and writes,
+	// locking, stale, background refresh and tiers.
+	BypassCache bool `protobuf:"varint,7,opt,name=bypass_cache,json=bypassCache,proto3" json:"bypass_cache,omitempty"`
+	// Idle interval between upstream reads or writes, 15..3600 seconds.
+	IdleTimeoutSeconds uint32 `protobuf:"varint,8,opt,name=idle_timeout_seconds,json=idleTimeoutSeconds,proto3" json:"idle_timeout_seconds,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *StreamPolicy) Reset() {
+	*x = StreamPolicy{}
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamPolicy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamPolicy) ProtoMessage() {}
+
+func (x *StreamPolicy) ProtoReflect() protoreflect.Message {
+	mi := &file_edgeweir_node_v1_config_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamPolicy.ProtoReflect.Descriptor instead.
+func (*StreamPolicy) Descriptor() ([]byte, []int) {
+	return file_edgeweir_node_v1_config_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *StreamPolicy) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
+func (x *StreamPolicy) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *StreamPolicy) GetPathPrefix() string {
+	if x != nil {
+		return x.PathPrefix
+	}
+	return ""
+}
+
+func (x *StreamPolicy) GetMethods() []string {
+	if x != nil {
+		return x.Methods
+	}
+	return nil
+}
+
+func (x *StreamPolicy) GetRequestBuffering() bool {
+	if x != nil {
+		return x.RequestBuffering
+	}
+	return false
+}
+
+func (x *StreamPolicy) GetResponseBuffering() bool {
+	if x != nil {
+		return x.ResponseBuffering
+	}
+	return false
+}
+
+func (x *StreamPolicy) GetBypassCache() bool {
+	if x != nil {
+		return x.BypassCache
+	}
+	return false
+}
+
+func (x *StreamPolicy) GetIdleTimeoutSeconds() uint32 {
+	if x != nil {
+		return x.IdleTimeoutSeconds
 	}
 	return 0
 }
@@ -9283,7 +9992,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\n" +
 	"extensions\x18< \x03(\v2\x1b.edgeweir.node.v1.ExtensionR\n" +
 	"extensions\x12/\n" +
-	"\x13extensions_disabled\x18= \x01(\bR\x12extensionsDisabled\"\xd8\x05\n" +
+	"\x13extensions_disabled\x18= \x01(\bR\x12extensionsDisabled\"\xfa\x06\n" +
 	"\x05L4App\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\bprotocol\x18\x02 \x01(\x0e2\x1c.edgeweir.node.v1.L4ProtocolR\bprotocol\x12\x12\n" +
@@ -9302,7 +10011,32 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x1anew_connections_per_second\x18\x0e \x01(\rR\x17newConnectionsPerSecond\x12\x19\n" +
 	"\bport_end\x18\x0f \x01(\rR\aportEnd\x12%\n" +
 	"\x0ecertificate_id\x18\x10 \x01(\tR\rcertificateId\x12.\n" +
-	"\x13tls_minimum_version\x18\x11 \x01(\tR\x11tlsMinimumVersion\"x\n" +
+	"\x13tls_minimum_version\x18\x11 \x01(\tR\x11tlsMinimumVersion\x122\n" +
+	"\x06access\x18\x12 \x01(\v2\x1a.edgeweir.node.v1.L4AccessR\x06access\x12;\n" +
+	"\tbandwidth\x18\x13 \x01(\v2\x1d.edgeweir.node.v1.L4BandwidthR\tbandwidth\x12/\n" +
+	"\x05relay\x18\x14 \x01(\v2\x19.edgeweir.node.v1.L4RelayR\x05relay\"\xb4\x02\n" +
+	"\bL4Access\x12'\n" +
+	"\x0fmax_connections\x18\x01 \x01(\rR\x0emaxConnections\x12;\n" +
+	"\x1anew_connections_per_second\x18\x02 \x01(\rR\x17newConnectionsPerSecond\x12.\n" +
+	"\x13trusted_proxy_cidrs\x18\x03 \x03(\tR\x11trustedProxyCidrs\x12\x19\n" +
+	"\bgeo_mode\x18\x04 \x01(\tR\ageoMode\x12\x1c\n" +
+	"\tcountries\x18\x05 \x03(\tR\tcountries\x12#\n" +
+	"\rallow_unknown\x18\x06 \x01(\bR\fallowUnknown\x124\n" +
+	"\x16allow_missing_database\x18\a \x01(\bR\x14allowMissingDatabase\"\xc9\x01\n" +
+	"\vL4Bandwidth\x125\n" +
+	"\x17upload_bytes_per_second\x18\x01 \x01(\rR\x14uploadBytesPerSecond\x12!\n" +
+	"\fupload_burst\x18\x02 \x01(\rR\vuploadBurst\x129\n" +
+	"\x19download_bytes_per_second\x18\x03 \x01(\rR\x16downloadBytesPerSecond\x12%\n" +
+	"\x0edownload_burst\x18\x04 \x01(\rR\rdownloadBurst\"\x98\x01\n" +
+	"\aL4Relay\x12\x12\n" +
+	"\x04port\x18\x01 \x01(\rR\x04port\x12%\n" +
+	"\x0edirect_allowed\x18\x02 \x01(\bR\rdirectAllowed\x12\x1d\n" +
+	"\n" +
+	"client_ids\x18\x03 \x03(\tR\tclientIds\x123\n" +
+	"\x05peers\x18\x04 \x03(\v2\x1d.edgeweir.node.v1.L4RelayPeerR\x05peers\"7\n" +
+	"\vL4RelayPeer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\"x\n" +
 	"\bL4Origin\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x12\n" +
@@ -9327,7 +10061,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1e\n" +
 	"\vmax_size_mb\x18\x02 \x01(\x04R\tmaxSizeMb\x12 \n" +
 	"\fkeys_zone_mb\x18\x03 \x01(\rR\n" +
-	"keysZoneMb\"\xae\x11\n" +
+	"keysZoneMb\"\x8d\x12\n" +
 	"\x04Site\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -9387,7 +10121,11 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"tierPlanId\x12?\n" +
 	"\n" +
 	"extensions\x18< \x03(\v2\x1f.edgeweir.node.v1.SiteExtensionR\n" +
-	"extensionsB\x15\n" +
+	"extensions\x12\x1f\n" +
+	"\vcollect_ja3\x18Q \x01(\bR\n" +
+	"collectJa3\x12\x17\n" +
+	"\alog_ja3\x18R \x01(\bR\x06logJa3\x12#\n" +
+	"\raggregate_ja3\x18S \x01(\bR\faggregateJa3B\x15\n" +
 	"\x13_request_body_limit\"L\n" +
 	"\x0fDevelopmentMode\x129\n" +
 	"\n" +
@@ -9560,7 +10298,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bwildcard\x18\x02 \x01(\bR\bwildcard\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x123\n" +
-	"\x05match\x18\x04 \x01(\x0e2\x1d.edgeweir.node.v1.DomainMatchR\x05match\"\x8b\x02\n" +
+	"\x05match\x18\x04 \x01(\x0e2\x1d.edgeweir.node.v1.DomainMatchR\x05match\"\xd9\x02\n" +
 	"\aSiteWaf\x12\x12\n" +
 	"\x04mode\x18\x01 \x01(\tR\x04mode\x12%\n" +
 	"\x0eparanoia_level\x18\x02 \x01(\rR\rparanoiaLevel\x12+\n" +
@@ -9569,7 +10307,14 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x12request_body_limit\x18\x05 \x01(\rR\x10requestBodyLimit\x12>\n" +
 	"\n" +
 	"exclusions\x18\x06 \x03(\v2\x1e.edgeweir.node.v1.WafExclusionR\n" +
-	"exclusions\"m\n" +
+	"exclusions\x12L\n" +
+	"\x0fcategory_policy\x18\a \x01(\v2#.edgeweir.node.v1.WafCategoryPolicyR\x0ecategoryPolicy\"\x81\x01\n" +
+	"\x11WafCategoryPolicy\x12'\n" +
+	"\x0fcatalog_version\x18\x01 \x01(\tR\x0ecatalogVersion\x12C\n" +
+	"\toverrides\x18\x02 \x03(\v2%.edgeweir.node.v1.WafCategoryOverrideR\toverrides\"E\n" +
+	"\x13WafCategoryOverride\x12\x1a\n" +
+	"\bcategory\x18\x01 \x01(\tR\bcategory\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\tR\x04mode\"m\n" +
 	"\fWafExclusion\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05exact\x18\x02 \x01(\bR\x05exact\x12\x19\n" +
@@ -9588,7 +10333,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x11failure_threshold\x18\n" +
 	" \x01(\rR\x10failureThreshold\x12.\n" +
 	"\x13failure_ban_seconds\x18\v \x01(\rR\x11failureBanSeconds\x12E\n" +
-	"\vinteractive\x18\f \x01(\v2#.edgeweir.node.v1.ChallengeProviderR\vinteractive\"\x82\x02\n" +
+	"\vinteractive\x18\f \x01(\v2#.edgeweir.node.v1.ChallengeProviderR\vinteractive\"\xc7\x02\n" +
 	"\x11ChallengeProvider\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x19\n" +
 	"\bsite_key\x18\x02 \x01(\tR\asiteKey\x12#\n" +
@@ -9598,7 +10343,10 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x06 \x01(\tR\tprojectId\x12\x16\n" +
 	"\x06region\x18\a \x01(\tR\x06region\x12\x16\n" +
-	"\x06prefix\x18\b \x01(\tR\x06prefix\"w\n" +
+	"\x06prefix\x18\b \x01(\tR\x06prefix\x12!\n" +
+	"\fbuiltin_kind\x18\t \x01(\tR\vbuiltinKind\x12 \n" +
+	"\valternative\x18\n" +
+	" \x01(\tR\valternative\"w\n" +
 	"\rChallengeText\x12\x19\n" +
 	"\btitle_zh\x18\x01 \x01(\tR\atitleZh\x12\x17\n" +
 	"\ahint_zh\x18\x02 \x01(\tR\x06hintZh\x12\x19\n" +
@@ -9778,7 +10526,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\vtls_pending\x18\x03 \x01(\bR\n" +
 	"tlsPending\x123\n" +
 	"\x05match\x18\x04 \x01(\x0e2\x1d.edgeweir.node.v1.DomainMatchR\x05match\x12\x14\n" +
-	"\x05order\x18\x05 \x01(\x04R\x05order\"\xf4\x05\n" +
+	"\x05order\x18\x05 \x01(\x04R\x05order\"\xbd\x06\n" +
 	"\n" +
 	"OriginPool\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
@@ -9797,7 +10545,8 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x05tries\x18\v \x01(\rR\x05tries\x122\n" +
 	"\x15status_retry_disabled\x18\f \x01(\bR\x13statusRetryDisabled\x122\n" +
 	"\x15client_certificate_id\x18\r \x01(\tR\x13clientCertificateId\x12=\n" +
-	"\ttls_trust\x18\x0e \x01(\x0e2 .edgeweir.node.v1.OriginTlsTrustR\btlsTrust\"\xc5\x03\n" +
+	"\ttls_trust\x18\x0e \x01(\x0e2 .edgeweir.node.v1.OriginTlsTrustR\btlsTrust\x12G\n" +
+	"\x0fstream_policies\x18\x0f \x03(\v2\x1e.edgeweir.node.v1.StreamPolicyR\x0estreamPolicies\"\xc5\x03\n" +
 	"\x11ActiveHealthCheck\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12.\n" +
@@ -9823,7 +10572,7 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x0fread_timeout_ms\x18\x03 \x01(\rR\rreadTimeoutMs\x12-\n" +
 	"\x12keepalive_disabled\x18\x04 \x01(\bR\x11keepaliveDisabled\x124\n" +
 	"\x16keepalive_idle_seconds\x18\x05 \x01(\rR\x14keepaliveIdleSeconds\x124\n" +
-	"\x16keepalive_max_requests\x18\x06 \x01(\rR\x14keepaliveMaxRequests\"\xd7\x02\n" +
+	"\x16keepalive_max_requests\x18\x06 \x01(\rR\x14keepaliveMaxRequests\"\x84\x03\n" +
 	"\x06Origin\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x12\n" +
@@ -9837,7 +10586,15 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x02s3\x18\t \x01(\v2\x18.edgeweir.node.v1.S3AuthR\x02s3\x12\x14\n" +
 	"\x05group\x18\n" +
 	" \x01(\tR\x05group\x124\n" +
-	"\x16proxy_protocol_version\x18\v \x01(\rR\x14proxyProtocolVersion\"\x8c\x01\n" +
+	"\x16proxy_protocol_version\x18\v \x01(\rR\x14proxyProtocolVersion\x12+\n" +
+	"\x03obs\x18\f \x01(\v2\x19.edgeweir.node.v1.ObsAuthR\x03obs\"\xcc\x01\n" +
+	"\aObsAuth\x12\x16\n" +
+	"\x06bucket\x18\x01 \x01(\tR\x06bucket\x12\x16\n" +
+	"\x06region\x18\x02 \x01(\tR\x06region\x12\x16\n" +
+	"\x06prefix\x18\x03 \x01(\tR\x06prefix\x12%\n" +
+	"\x0edefault_object\x18\x04 \x01(\tR\rdefaultObject\x12#\n" +
+	"\rcredential_id\x18\x05 \x01(\tR\fcredentialId\x12-\n" +
+	"\x12credential_version\x18\x06 \x01(\x04R\x11credentialVersion\"\x8c\x01\n" +
 	"\x06S3Auth\x12\x16\n" +
 	"\x06region\x18\x01 \x01(\tR\x06region\x12\x16\n" +
 	"\x06bucket\x18\x02 \x01(\tR\x06bucket\x12#\n" +
@@ -9887,11 +10644,13 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x04hops\x18\x02 \x03(\v2\x19.edgeweir.node.v1.TierHopR\x04hops\"H\n" +
 	"\aTierHop\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12$\n" +
-	"\x0eupper_node_ids\x18\x02 \x03(\tR\fupperNodeIds\"K\n" +
+	"\x0eupper_node_ids\x18\x02 \x03(\tR\fupperNodeIds\"\x92\x01\n" +
 	"\x11TierLatencyTarget\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04host\x18\x02 \x01(\tR\x04host\x12\x12\n" +
-	"\x04port\x18\x03 \x01(\rR\x04port\"\xfd\x03\n" +
+	"\x04port\x18\x03 \x01(\rR\x04port\x12\"\n" +
+	"\rupper_node_id\x18\x04 \x01(\tR\vupperNodeId\x12!\n" +
+	"\fplan_version\x18\x05 \x01(\tR\vplanVersion\"\xfd\x03\n" +
 	"\tExtension\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x1c\n" +
@@ -9930,7 +10689,17 @@ const file_edgeweir_node_v1_config_proto_rawDesc = "" +
 	"\x11ExtensionDataItem\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x03 \x01(\x04R\x04size*S\n" +
+	"\x04size\x18\x03 \x01(\x04R\x04size\"\xa2\x02\n" +
+	"\fStreamPolicy\x12\x12\n" +
+	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1f\n" +
+	"\vpath_prefix\x18\x03 \x01(\tR\n" +
+	"pathPrefix\x12\x18\n" +
+	"\amethods\x18\x04 \x03(\tR\amethods\x12+\n" +
+	"\x11request_buffering\x18\x05 \x01(\bR\x10requestBuffering\x12-\n" +
+	"\x12response_buffering\x18\x06 \x01(\bR\x11responseBuffering\x12!\n" +
+	"\fbypass_cache\x18\a \x01(\bR\vbypassCache\x120\n" +
+	"\x14idle_timeout_seconds\x18\b \x01(\rR\x12idleTimeoutSeconds*S\n" +
 	"\n" +
 	"L4Protocol\x12\x1b\n" +
 	"\x17L4_PROTOCOL_UNSPECIFIED\x10\x00\x12\x13\n" +
@@ -10006,7 +10775,7 @@ func file_edgeweir_node_v1_config_proto_rawDescGZIP() []byte {
 }
 
 var file_edgeweir_node_v1_config_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_edgeweir_node_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 80)
+var file_edgeweir_node_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 88)
 var file_edgeweir_node_v1_config_proto_goTypes = []any{
 	(L4Protocol)(0),               // 0: edgeweir.node.v1.L4Protocol
 	(ListenerProtocol)(0),         // 1: edgeweir.node.v1.ListenerProtocol
@@ -10031,208 +10800,224 @@ var file_edgeweir_node_v1_config_proto_goTypes = []any{
 	(*ClientAddress)(nil),         // 20: edgeweir.node.v1.ClientAddress
 	(*NodeConfigDiff)(nil),        // 21: edgeweir.node.v1.NodeConfigDiff
 	(*L4App)(nil),                 // 22: edgeweir.node.v1.L4App
-	(*L4Origin)(nil),              // 23: edgeweir.node.v1.L4Origin
-	(*Listener)(nil),              // 24: edgeweir.node.v1.Listener
-	(*CacheZone)(nil),             // 25: edgeweir.node.v1.CacheZone
-	(*CacheZoneNodeSize)(nil),     // 26: edgeweir.node.v1.CacheZoneNodeSize
-	(*Site)(nil),                  // 27: edgeweir.node.v1.Site
-	(*DevelopmentMode)(nil),       // 28: edgeweir.node.v1.DevelopmentMode
-	(*Markdown)(nil),              // 29: edgeweir.node.v1.Markdown
-	(*AiCrawlPolicy)(nil),         // 30: edgeweir.node.v1.AiCrawlPolicy
-	(*AiCrawlerAction)(nil),       // 31: edgeweir.node.v1.AiCrawlerAction
-	(*EncodedPathExemption)(nil),  // 32: edgeweir.node.v1.EncodedPathExemption
-	(*ImageConvert)(nil),          // 33: edgeweir.node.v1.ImageConvert
-	(*AuthRule)(nil),              // 34: edgeweir.node.v1.AuthRule
-	(*BasicAuth)(nil),             // 35: edgeweir.node.v1.BasicAuth
-	(*ForwardAuth)(nil),           // 36: edgeweir.node.v1.ForwardAuth
-	(*UrlAuth)(nil),               // 37: edgeweir.node.v1.UrlAuth
-	(*AccessControl)(nil),         // 38: edgeweir.node.v1.AccessControl
-	(*Hotlink)(nil),               // 39: edgeweir.node.v1.Hotlink
-	(*UserAgentRule)(nil),         // 40: edgeweir.node.v1.UserAgentRule
-	(*UserAgentRules)(nil),        // 41: edgeweir.node.v1.UserAgentRules
-	(*Cors)(nil),                  // 42: edgeweir.node.v1.Cors
-	(*GeoAccess)(nil),             // 43: edgeweir.node.v1.GeoAccess
-	(*WebSocketAccess)(nil),       // 44: edgeweir.node.v1.WebSocketAccess
-	(*SecurityHeaders)(nil),       // 45: edgeweir.node.v1.SecurityHeaders
-	(*ClientCertificate)(nil),     // 46: edgeweir.node.v1.ClientCertificate
-	(*PurgeMethod)(nil),           // 47: edgeweir.node.v1.PurgeMethod
-	(*Maintenance)(nil),           // 48: edgeweir.node.v1.Maintenance
-	(*Charset)(nil),               // 49: edgeweir.node.v1.Charset
-	(*BulkRedirect)(nil),          // 50: edgeweir.node.v1.BulkRedirect
-	(*SiteErrorPages)(nil),        // 51: edgeweir.node.v1.SiteErrorPages
-	(*ErrorPage)(nil),             // 52: edgeweir.node.v1.ErrorPage
-	(*PlatformErrorPages)(nil),    // 53: edgeweir.node.v1.PlatformErrorPages
-	(*OfflineHost)(nil),           // 54: edgeweir.node.v1.OfflineHost
-	(*SiteWaf)(nil),               // 55: edgeweir.node.v1.SiteWaf
-	(*WafExclusion)(nil),          // 56: edgeweir.node.v1.WafExclusion
-	(*SiteProtection)(nil),        // 57: edgeweir.node.v1.SiteProtection
-	(*ChallengeProvider)(nil),     // 58: edgeweir.node.v1.ChallengeProvider
-	(*ChallengeText)(nil),         // 59: edgeweir.node.v1.ChallengeText
-	(*CcPolicy)(nil),              // 60: edgeweir.node.v1.CcPolicy
-	(*PlatformProtection)(nil),    // 61: edgeweir.node.v1.PlatformProtection
-	(*SessionTicketKeyRef)(nil),   // 62: edgeweir.node.v1.SessionTicketKeyRef
-	(*ChallengeKeyRef)(nil),       // 63: edgeweir.node.v1.ChallengeKeyRef
-	(*RuleExpression)(nil),        // 64: edgeweir.node.v1.RuleExpression
-	(*RuleAction)(nil),            // 65: edgeweir.node.v1.RuleAction
-	(*QueryParam)(nil),            // 66: edgeweir.node.v1.QueryParam
-	(*EdgeRule)(nil),              // 67: edgeweir.node.v1.EdgeRule
-	(*IpList)(nil),                // 68: edgeweir.node.v1.IpList
-	(*TlsOptions)(nil),            // 69: edgeweir.node.v1.TlsOptions
-	(*HttpChallenge)(nil),         // 70: edgeweir.node.v1.HttpChallenge
-	(*CacheKeyPolicy)(nil),        // 71: edgeweir.node.v1.CacheKeyPolicy
-	(*Domain)(nil),                // 72: edgeweir.node.v1.Domain
-	(*OriginPool)(nil),            // 73: edgeweir.node.v1.OriginPool
-	(*ActiveHealthCheck)(nil),     // 74: edgeweir.node.v1.ActiveHealthCheck
-	(*SessionAffinity)(nil),       // 75: edgeweir.node.v1.SessionAffinity
-	(*PassiveHealthCheck)(nil),    // 76: edgeweir.node.v1.PassiveHealthCheck
-	(*OriginConnection)(nil),      // 77: edgeweir.node.v1.OriginConnection
-	(*Origin)(nil),                // 78: edgeweir.node.v1.Origin
-	(*S3Auth)(nil),                // 79: edgeweir.node.v1.S3Auth
-	(*CacheRule)(nil),             // 80: edgeweir.node.v1.CacheRule
-	(*CacheRuleMatch)(nil),        // 81: edgeweir.node.v1.CacheRuleMatch
-	(*CertificateRef)(nil),        // 82: edgeweir.node.v1.CertificateRef
-	(*TieredCache)(nil),           // 83: edgeweir.node.v1.TieredCache
-	(*TierNode)(nil),              // 84: edgeweir.node.v1.TierNode
-	(*TierPlan)(nil),              // 85: edgeweir.node.v1.TierPlan
-	(*TierHop)(nil),               // 86: edgeweir.node.v1.TierHop
-	(*TierLatencyTarget)(nil),     // 87: edgeweir.node.v1.TierLatencyTarget
-	(*Extension)(nil),             // 88: edgeweir.node.v1.Extension
-	(*ExtensionListener)(nil),     // 89: edgeweir.node.v1.ExtensionListener
-	(*ExtensionSharedDict)(nil),   // 90: edgeweir.node.v1.ExtensionSharedDict
-	(*SiteExtension)(nil),         // 91: edgeweir.node.v1.SiteExtension
-	(*ExtensionDataItem)(nil),     // 92: edgeweir.node.v1.ExtensionDataItem
-	(*timestamppb.Timestamp)(nil), // 93: google.protobuf.Timestamp
+	(*L4Access)(nil),              // 23: edgeweir.node.v1.L4Access
+	(*L4Bandwidth)(nil),           // 24: edgeweir.node.v1.L4Bandwidth
+	(*L4Relay)(nil),               // 25: edgeweir.node.v1.L4Relay
+	(*L4RelayPeer)(nil),           // 26: edgeweir.node.v1.L4RelayPeer
+	(*L4Origin)(nil),              // 27: edgeweir.node.v1.L4Origin
+	(*Listener)(nil),              // 28: edgeweir.node.v1.Listener
+	(*CacheZone)(nil),             // 29: edgeweir.node.v1.CacheZone
+	(*CacheZoneNodeSize)(nil),     // 30: edgeweir.node.v1.CacheZoneNodeSize
+	(*Site)(nil),                  // 31: edgeweir.node.v1.Site
+	(*DevelopmentMode)(nil),       // 32: edgeweir.node.v1.DevelopmentMode
+	(*Markdown)(nil),              // 33: edgeweir.node.v1.Markdown
+	(*AiCrawlPolicy)(nil),         // 34: edgeweir.node.v1.AiCrawlPolicy
+	(*AiCrawlerAction)(nil),       // 35: edgeweir.node.v1.AiCrawlerAction
+	(*EncodedPathExemption)(nil),  // 36: edgeweir.node.v1.EncodedPathExemption
+	(*ImageConvert)(nil),          // 37: edgeweir.node.v1.ImageConvert
+	(*AuthRule)(nil),              // 38: edgeweir.node.v1.AuthRule
+	(*BasicAuth)(nil),             // 39: edgeweir.node.v1.BasicAuth
+	(*ForwardAuth)(nil),           // 40: edgeweir.node.v1.ForwardAuth
+	(*UrlAuth)(nil),               // 41: edgeweir.node.v1.UrlAuth
+	(*AccessControl)(nil),         // 42: edgeweir.node.v1.AccessControl
+	(*Hotlink)(nil),               // 43: edgeweir.node.v1.Hotlink
+	(*UserAgentRule)(nil),         // 44: edgeweir.node.v1.UserAgentRule
+	(*UserAgentRules)(nil),        // 45: edgeweir.node.v1.UserAgentRules
+	(*Cors)(nil),                  // 46: edgeweir.node.v1.Cors
+	(*GeoAccess)(nil),             // 47: edgeweir.node.v1.GeoAccess
+	(*WebSocketAccess)(nil),       // 48: edgeweir.node.v1.WebSocketAccess
+	(*SecurityHeaders)(nil),       // 49: edgeweir.node.v1.SecurityHeaders
+	(*ClientCertificate)(nil),     // 50: edgeweir.node.v1.ClientCertificate
+	(*PurgeMethod)(nil),           // 51: edgeweir.node.v1.PurgeMethod
+	(*Maintenance)(nil),           // 52: edgeweir.node.v1.Maintenance
+	(*Charset)(nil),               // 53: edgeweir.node.v1.Charset
+	(*BulkRedirect)(nil),          // 54: edgeweir.node.v1.BulkRedirect
+	(*SiteErrorPages)(nil),        // 55: edgeweir.node.v1.SiteErrorPages
+	(*ErrorPage)(nil),             // 56: edgeweir.node.v1.ErrorPage
+	(*PlatformErrorPages)(nil),    // 57: edgeweir.node.v1.PlatformErrorPages
+	(*OfflineHost)(nil),           // 58: edgeweir.node.v1.OfflineHost
+	(*SiteWaf)(nil),               // 59: edgeweir.node.v1.SiteWaf
+	(*WafCategoryPolicy)(nil),     // 60: edgeweir.node.v1.WafCategoryPolicy
+	(*WafCategoryOverride)(nil),   // 61: edgeweir.node.v1.WafCategoryOverride
+	(*WafExclusion)(nil),          // 62: edgeweir.node.v1.WafExclusion
+	(*SiteProtection)(nil),        // 63: edgeweir.node.v1.SiteProtection
+	(*ChallengeProvider)(nil),     // 64: edgeweir.node.v1.ChallengeProvider
+	(*ChallengeText)(nil),         // 65: edgeweir.node.v1.ChallengeText
+	(*CcPolicy)(nil),              // 66: edgeweir.node.v1.CcPolicy
+	(*PlatformProtection)(nil),    // 67: edgeweir.node.v1.PlatformProtection
+	(*SessionTicketKeyRef)(nil),   // 68: edgeweir.node.v1.SessionTicketKeyRef
+	(*ChallengeKeyRef)(nil),       // 69: edgeweir.node.v1.ChallengeKeyRef
+	(*RuleExpression)(nil),        // 70: edgeweir.node.v1.RuleExpression
+	(*RuleAction)(nil),            // 71: edgeweir.node.v1.RuleAction
+	(*QueryParam)(nil),            // 72: edgeweir.node.v1.QueryParam
+	(*EdgeRule)(nil),              // 73: edgeweir.node.v1.EdgeRule
+	(*IpList)(nil),                // 74: edgeweir.node.v1.IpList
+	(*TlsOptions)(nil),            // 75: edgeweir.node.v1.TlsOptions
+	(*HttpChallenge)(nil),         // 76: edgeweir.node.v1.HttpChallenge
+	(*CacheKeyPolicy)(nil),        // 77: edgeweir.node.v1.CacheKeyPolicy
+	(*Domain)(nil),                // 78: edgeweir.node.v1.Domain
+	(*OriginPool)(nil),            // 79: edgeweir.node.v1.OriginPool
+	(*ActiveHealthCheck)(nil),     // 80: edgeweir.node.v1.ActiveHealthCheck
+	(*SessionAffinity)(nil),       // 81: edgeweir.node.v1.SessionAffinity
+	(*PassiveHealthCheck)(nil),    // 82: edgeweir.node.v1.PassiveHealthCheck
+	(*OriginConnection)(nil),      // 83: edgeweir.node.v1.OriginConnection
+	(*Origin)(nil),                // 84: edgeweir.node.v1.Origin
+	(*ObsAuth)(nil),               // 85: edgeweir.node.v1.ObsAuth
+	(*S3Auth)(nil),                // 86: edgeweir.node.v1.S3Auth
+	(*CacheRule)(nil),             // 87: edgeweir.node.v1.CacheRule
+	(*CacheRuleMatch)(nil),        // 88: edgeweir.node.v1.CacheRuleMatch
+	(*CertificateRef)(nil),        // 89: edgeweir.node.v1.CertificateRef
+	(*TieredCache)(nil),           // 90: edgeweir.node.v1.TieredCache
+	(*TierNode)(nil),              // 91: edgeweir.node.v1.TierNode
+	(*TierPlan)(nil),              // 92: edgeweir.node.v1.TierPlan
+	(*TierHop)(nil),               // 93: edgeweir.node.v1.TierHop
+	(*TierLatencyTarget)(nil),     // 94: edgeweir.node.v1.TierLatencyTarget
+	(*Extension)(nil),             // 95: edgeweir.node.v1.Extension
+	(*ExtensionListener)(nil),     // 96: edgeweir.node.v1.ExtensionListener
+	(*ExtensionSharedDict)(nil),   // 97: edgeweir.node.v1.ExtensionSharedDict
+	(*SiteExtension)(nil),         // 98: edgeweir.node.v1.SiteExtension
+	(*ExtensionDataItem)(nil),     // 99: edgeweir.node.v1.ExtensionDataItem
+	(*StreamPolicy)(nil),          // 100: edgeweir.node.v1.StreamPolicy
+	(*timestamppb.Timestamp)(nil), // 101: google.protobuf.Timestamp
 }
 var file_edgeweir_node_v1_config_proto_depIdxs = []int32{
-	24,  // 0: edgeweir.node.v1.NodeConfig.listeners:type_name -> edgeweir.node.v1.Listener
-	25,  // 1: edgeweir.node.v1.NodeConfig.cache_zones:type_name -> edgeweir.node.v1.CacheZone
-	27,  // 2: edgeweir.node.v1.NodeConfig.sites:type_name -> edgeweir.node.v1.Site
-	82,  // 3: edgeweir.node.v1.NodeConfig.certificates:type_name -> edgeweir.node.v1.CertificateRef
-	70,  // 4: edgeweir.node.v1.NodeConfig.http_challenges:type_name -> edgeweir.node.v1.HttpChallenge
-	68,  // 5: edgeweir.node.v1.NodeConfig.ip_lists:type_name -> edgeweir.node.v1.IpList
-	67,  // 6: edgeweir.node.v1.NodeConfig.platform_rules:type_name -> edgeweir.node.v1.EdgeRule
-	61,  // 7: edgeweir.node.v1.NodeConfig.platform_protection:type_name -> edgeweir.node.v1.PlatformProtection
-	63,  // 8: edgeweir.node.v1.NodeConfig.challenge_keys:type_name -> edgeweir.node.v1.ChallengeKeyRef
-	53,  // 9: edgeweir.node.v1.NodeConfig.platform_error_pages:type_name -> edgeweir.node.v1.PlatformErrorPages
-	54,  // 10: edgeweir.node.v1.NodeConfig.offline_hosts:type_name -> edgeweir.node.v1.OfflineHost
+	28,  // 0: edgeweir.node.v1.NodeConfig.listeners:type_name -> edgeweir.node.v1.Listener
+	29,  // 1: edgeweir.node.v1.NodeConfig.cache_zones:type_name -> edgeweir.node.v1.CacheZone
+	31,  // 2: edgeweir.node.v1.NodeConfig.sites:type_name -> edgeweir.node.v1.Site
+	89,  // 3: edgeweir.node.v1.NodeConfig.certificates:type_name -> edgeweir.node.v1.CertificateRef
+	76,  // 4: edgeweir.node.v1.NodeConfig.http_challenges:type_name -> edgeweir.node.v1.HttpChallenge
+	74,  // 5: edgeweir.node.v1.NodeConfig.ip_lists:type_name -> edgeweir.node.v1.IpList
+	73,  // 6: edgeweir.node.v1.NodeConfig.platform_rules:type_name -> edgeweir.node.v1.EdgeRule
+	67,  // 7: edgeweir.node.v1.NodeConfig.platform_protection:type_name -> edgeweir.node.v1.PlatformProtection
+	69,  // 8: edgeweir.node.v1.NodeConfig.challenge_keys:type_name -> edgeweir.node.v1.ChallengeKeyRef
+	57,  // 9: edgeweir.node.v1.NodeConfig.platform_error_pages:type_name -> edgeweir.node.v1.PlatformErrorPages
+	58,  // 10: edgeweir.node.v1.NodeConfig.offline_hosts:type_name -> edgeweir.node.v1.OfflineHost
 	22,  // 11: edgeweir.node.v1.NodeConfig.l4_apps:type_name -> edgeweir.node.v1.L4App
 	20,  // 12: edgeweir.node.v1.NodeConfig.client_address:type_name -> edgeweir.node.v1.ClientAddress
 	19,  // 13: edgeweir.node.v1.NodeConfig.unknown_hosts:type_name -> edgeweir.node.v1.UnknownHosts
-	62,  // 14: edgeweir.node.v1.NodeConfig.session_ticket_keys:type_name -> edgeweir.node.v1.SessionTicketKeyRef
-	82,  // 15: edgeweir.node.v1.NodeConfig.origin_client_certificates:type_name -> edgeweir.node.v1.CertificateRef
+	68,  // 14: edgeweir.node.v1.NodeConfig.session_ticket_keys:type_name -> edgeweir.node.v1.SessionTicketKeyRef
+	89,  // 15: edgeweir.node.v1.NodeConfig.origin_client_certificates:type_name -> edgeweir.node.v1.CertificateRef
 	18,  // 16: edgeweir.node.v1.NodeConfig.origin_ca:type_name -> edgeweir.node.v1.OriginCa
 	16,  // 17: edgeweir.node.v1.NodeConfig.connection_limits:type_name -> edgeweir.node.v1.ConnectionLimits
 	18,  // 18: edgeweir.node.v1.NodeConfig.origin_ca_previous:type_name -> edgeweir.node.v1.OriginCa
 	14,  // 19: edgeweir.node.v1.NodeConfig.ai_crawlers:type_name -> edgeweir.node.v1.AiCrawlerCatalogue
-	83,  // 20: edgeweir.node.v1.NodeConfig.tiered_cache:type_name -> edgeweir.node.v1.TieredCache
-	88,  // 21: edgeweir.node.v1.NodeConfig.extensions:type_name -> edgeweir.node.v1.Extension
+	90,  // 20: edgeweir.node.v1.NodeConfig.tiered_cache:type_name -> edgeweir.node.v1.TieredCache
+	95,  // 21: edgeweir.node.v1.NodeConfig.extensions:type_name -> edgeweir.node.v1.Extension
 	15,  // 22: edgeweir.node.v1.AiCrawlerCatalogue.crawlers:type_name -> edgeweir.node.v1.AiCrawler
 	17,  // 23: edgeweir.node.v1.ConnectionLimits.ports:type_name -> edgeweir.node.v1.PortRange
-	24,  // 24: edgeweir.node.v1.NodeConfigDiff.listeners:type_name -> edgeweir.node.v1.Listener
-	25,  // 25: edgeweir.node.v1.NodeConfigDiff.cache_zones:type_name -> edgeweir.node.v1.CacheZone
-	27,  // 26: edgeweir.node.v1.NodeConfigDiff.upserted_sites:type_name -> edgeweir.node.v1.Site
-	82,  // 27: edgeweir.node.v1.NodeConfigDiff.certificates:type_name -> edgeweir.node.v1.CertificateRef
-	70,  // 28: edgeweir.node.v1.NodeConfigDiff.http_challenges:type_name -> edgeweir.node.v1.HttpChallenge
-	68,  // 29: edgeweir.node.v1.NodeConfigDiff.ip_lists:type_name -> edgeweir.node.v1.IpList
-	67,  // 30: edgeweir.node.v1.NodeConfigDiff.platform_rules:type_name -> edgeweir.node.v1.EdgeRule
-	61,  // 31: edgeweir.node.v1.NodeConfigDiff.platform_protection:type_name -> edgeweir.node.v1.PlatformProtection
-	63,  // 32: edgeweir.node.v1.NodeConfigDiff.challenge_keys:type_name -> edgeweir.node.v1.ChallengeKeyRef
-	53,  // 33: edgeweir.node.v1.NodeConfigDiff.platform_error_pages:type_name -> edgeweir.node.v1.PlatformErrorPages
-	54,  // 34: edgeweir.node.v1.NodeConfigDiff.offline_hosts:type_name -> edgeweir.node.v1.OfflineHost
+	28,  // 24: edgeweir.node.v1.NodeConfigDiff.listeners:type_name -> edgeweir.node.v1.Listener
+	29,  // 25: edgeweir.node.v1.NodeConfigDiff.cache_zones:type_name -> edgeweir.node.v1.CacheZone
+	31,  // 26: edgeweir.node.v1.NodeConfigDiff.upserted_sites:type_name -> edgeweir.node.v1.Site
+	89,  // 27: edgeweir.node.v1.NodeConfigDiff.certificates:type_name -> edgeweir.node.v1.CertificateRef
+	76,  // 28: edgeweir.node.v1.NodeConfigDiff.http_challenges:type_name -> edgeweir.node.v1.HttpChallenge
+	74,  // 29: edgeweir.node.v1.NodeConfigDiff.ip_lists:type_name -> edgeweir.node.v1.IpList
+	73,  // 30: edgeweir.node.v1.NodeConfigDiff.platform_rules:type_name -> edgeweir.node.v1.EdgeRule
+	67,  // 31: edgeweir.node.v1.NodeConfigDiff.platform_protection:type_name -> edgeweir.node.v1.PlatformProtection
+	69,  // 32: edgeweir.node.v1.NodeConfigDiff.challenge_keys:type_name -> edgeweir.node.v1.ChallengeKeyRef
+	57,  // 33: edgeweir.node.v1.NodeConfigDiff.platform_error_pages:type_name -> edgeweir.node.v1.PlatformErrorPages
+	58,  // 34: edgeweir.node.v1.NodeConfigDiff.offline_hosts:type_name -> edgeweir.node.v1.OfflineHost
 	22,  // 35: edgeweir.node.v1.NodeConfigDiff.l4_apps:type_name -> edgeweir.node.v1.L4App
 	20,  // 36: edgeweir.node.v1.NodeConfigDiff.client_address:type_name -> edgeweir.node.v1.ClientAddress
 	19,  // 37: edgeweir.node.v1.NodeConfigDiff.unknown_hosts:type_name -> edgeweir.node.v1.UnknownHosts
-	62,  // 38: edgeweir.node.v1.NodeConfigDiff.session_ticket_keys:type_name -> edgeweir.node.v1.SessionTicketKeyRef
-	82,  // 39: edgeweir.node.v1.NodeConfigDiff.origin_client_certificates:type_name -> edgeweir.node.v1.CertificateRef
+	68,  // 38: edgeweir.node.v1.NodeConfigDiff.session_ticket_keys:type_name -> edgeweir.node.v1.SessionTicketKeyRef
+	89,  // 39: edgeweir.node.v1.NodeConfigDiff.origin_client_certificates:type_name -> edgeweir.node.v1.CertificateRef
 	18,  // 40: edgeweir.node.v1.NodeConfigDiff.origin_ca:type_name -> edgeweir.node.v1.OriginCa
 	16,  // 41: edgeweir.node.v1.NodeConfigDiff.connection_limits:type_name -> edgeweir.node.v1.ConnectionLimits
 	18,  // 42: edgeweir.node.v1.NodeConfigDiff.origin_ca_previous:type_name -> edgeweir.node.v1.OriginCa
 	14,  // 43: edgeweir.node.v1.NodeConfigDiff.ai_crawlers:type_name -> edgeweir.node.v1.AiCrawlerCatalogue
-	83,  // 44: edgeweir.node.v1.NodeConfigDiff.tiered_cache:type_name -> edgeweir.node.v1.TieredCache
-	88,  // 45: edgeweir.node.v1.NodeConfigDiff.extensions:type_name -> edgeweir.node.v1.Extension
+	90,  // 44: edgeweir.node.v1.NodeConfigDiff.tiered_cache:type_name -> edgeweir.node.v1.TieredCache
+	95,  // 45: edgeweir.node.v1.NodeConfigDiff.extensions:type_name -> edgeweir.node.v1.Extension
 	0,   // 46: edgeweir.node.v1.L4App.protocol:type_name -> edgeweir.node.v1.L4Protocol
-	23,  // 47: edgeweir.node.v1.L4App.origins:type_name -> edgeweir.node.v1.L4Origin
-	1,   // 48: edgeweir.node.v1.Listener.protocol:type_name -> edgeweir.node.v1.ListenerProtocol
-	26,  // 49: edgeweir.node.v1.CacheZone.node_sizes:type_name -> edgeweir.node.v1.CacheZoneNodeSize
-	72,  // 50: edgeweir.node.v1.Site.domains:type_name -> edgeweir.node.v1.Domain
-	73,  // 51: edgeweir.node.v1.Site.origin_pool:type_name -> edgeweir.node.v1.OriginPool
-	80,  // 52: edgeweir.node.v1.Site.cache_rules:type_name -> edgeweir.node.v1.CacheRule
-	71,  // 53: edgeweir.node.v1.Site.cache_key:type_name -> edgeweir.node.v1.CacheKeyPolicy
-	69,  // 54: edgeweir.node.v1.Site.tls:type_name -> edgeweir.node.v1.TlsOptions
-	67,  // 55: edgeweir.node.v1.Site.rules:type_name -> edgeweir.node.v1.EdgeRule
-	57,  // 56: edgeweir.node.v1.Site.protection:type_name -> edgeweir.node.v1.SiteProtection
-	55,  // 57: edgeweir.node.v1.Site.waf:type_name -> edgeweir.node.v1.SiteWaf
-	51,  // 58: edgeweir.node.v1.Site.error_pages:type_name -> edgeweir.node.v1.SiteErrorPages
-	50,  // 59: edgeweir.node.v1.Site.bulk_redirects:type_name -> edgeweir.node.v1.BulkRedirect
-	47,  // 60: edgeweir.node.v1.Site.purge:type_name -> edgeweir.node.v1.PurgeMethod
-	48,  // 61: edgeweir.node.v1.Site.maintenance:type_name -> edgeweir.node.v1.Maintenance
-	49,  // 62: edgeweir.node.v1.Site.charset:type_name -> edgeweir.node.v1.Charset
-	46,  // 63: edgeweir.node.v1.Site.client_certificate:type_name -> edgeweir.node.v1.ClientCertificate
-	34,  // 64: edgeweir.node.v1.Site.auth_rules:type_name -> edgeweir.node.v1.AuthRule
-	38,  // 65: edgeweir.node.v1.Site.access_control:type_name -> edgeweir.node.v1.AccessControl
-	33,  // 66: edgeweir.node.v1.Site.image_convert:type_name -> edgeweir.node.v1.ImageConvert
-	32,  // 67: edgeweir.node.v1.Site.encoded_path_exemptions:type_name -> edgeweir.node.v1.EncodedPathExemption
-	28,  // 68: edgeweir.node.v1.Site.development_mode:type_name -> edgeweir.node.v1.DevelopmentMode
-	29,  // 69: edgeweir.node.v1.Site.markdown:type_name -> edgeweir.node.v1.Markdown
-	30,  // 70: edgeweir.node.v1.Site.ai_crawl:type_name -> edgeweir.node.v1.AiCrawlPolicy
-	91,  // 71: edgeweir.node.v1.Site.extensions:type_name -> edgeweir.node.v1.SiteExtension
-	93,  // 72: edgeweir.node.v1.DevelopmentMode.expires_at:type_name -> google.protobuf.Timestamp
-	31,  // 73: edgeweir.node.v1.AiCrawlPolicy.actions:type_name -> edgeweir.node.v1.AiCrawlerAction
-	2,   // 74: edgeweir.node.v1.AuthRule.kind:type_name -> edgeweir.node.v1.AuthKind
-	35,  // 75: edgeweir.node.v1.AuthRule.basic:type_name -> edgeweir.node.v1.BasicAuth
-	36,  // 76: edgeweir.node.v1.AuthRule.forward:type_name -> edgeweir.node.v1.ForwardAuth
-	37,  // 77: edgeweir.node.v1.AuthRule.url:type_name -> edgeweir.node.v1.UrlAuth
-	39,  // 78: edgeweir.node.v1.AccessControl.hotlink:type_name -> edgeweir.node.v1.Hotlink
-	41,  // 79: edgeweir.node.v1.AccessControl.user_agents:type_name -> edgeweir.node.v1.UserAgentRules
-	42,  // 80: edgeweir.node.v1.AccessControl.cors:type_name -> edgeweir.node.v1.Cors
-	43,  // 81: edgeweir.node.v1.AccessControl.geo:type_name -> edgeweir.node.v1.GeoAccess
-	44,  // 82: edgeweir.node.v1.AccessControl.websocket:type_name -> edgeweir.node.v1.WebSocketAccess
-	45,  // 83: edgeweir.node.v1.AccessControl.security_headers:type_name -> edgeweir.node.v1.SecurityHeaders
-	40,  // 84: edgeweir.node.v1.UserAgentRules.rules:type_name -> edgeweir.node.v1.UserAgentRule
-	3,   // 85: edgeweir.node.v1.ClientCertificate.mode:type_name -> edgeweir.node.v1.ClientCertificateMode
-	52,  // 86: edgeweir.node.v1.SiteErrorPages.pages:type_name -> edgeweir.node.v1.ErrorPage
-	5,   // 87: edgeweir.node.v1.OfflineHost.match:type_name -> edgeweir.node.v1.DomainMatch
-	56,  // 88: edgeweir.node.v1.SiteWaf.exclusions:type_name -> edgeweir.node.v1.WafExclusion
-	60,  // 89: edgeweir.node.v1.SiteProtection.cc:type_name -> edgeweir.node.v1.CcPolicy
-	59,  // 90: edgeweir.node.v1.SiteProtection.challenge_text:type_name -> edgeweir.node.v1.ChallengeText
-	58,  // 91: edgeweir.node.v1.SiteProtection.interactive:type_name -> edgeweir.node.v1.ChallengeProvider
-	64,  // 92: edgeweir.node.v1.RuleExpression.children:type_name -> edgeweir.node.v1.RuleExpression
-	64,  // 93: edgeweir.node.v1.RuleAction.target:type_name -> edgeweir.node.v1.RuleExpression
-	66,  // 94: edgeweir.node.v1.RuleAction.set_query:type_name -> edgeweir.node.v1.QueryParam
-	64,  // 95: edgeweir.node.v1.QueryParam.expression:type_name -> edgeweir.node.v1.RuleExpression
-	64,  // 96: edgeweir.node.v1.EdgeRule.expression:type_name -> edgeweir.node.v1.RuleExpression
-	65,  // 97: edgeweir.node.v1.EdgeRule.action:type_name -> edgeweir.node.v1.RuleAction
-	93,  // 98: edgeweir.node.v1.HttpChallenge.expires_at:type_name -> google.protobuf.Timestamp
-	4,   // 99: edgeweir.node.v1.CacheKeyPolicy.query:type_name -> edgeweir.node.v1.CacheKeyQuery
-	5,   // 100: edgeweir.node.v1.Domain.match:type_name -> edgeweir.node.v1.DomainMatch
-	6,   // 101: edgeweir.node.v1.OriginPool.policy:type_name -> edgeweir.node.v1.LoadBalancePolicy
-	78,  // 102: edgeweir.node.v1.OriginPool.origins:type_name -> edgeweir.node.v1.Origin
-	76,  // 103: edgeweir.node.v1.OriginPool.health_check:type_name -> edgeweir.node.v1.PassiveHealthCheck
-	77,  // 104: edgeweir.node.v1.OriginPool.connection:type_name -> edgeweir.node.v1.OriginConnection
-	74,  // 105: edgeweir.node.v1.OriginPool.active_health_check:type_name -> edgeweir.node.v1.ActiveHealthCheck
-	75,  // 106: edgeweir.node.v1.OriginPool.session_affinity:type_name -> edgeweir.node.v1.SessionAffinity
-	8,   // 107: edgeweir.node.v1.OriginPool.protocol:type_name -> edgeweir.node.v1.OriginProtocol
-	7,   // 108: edgeweir.node.v1.OriginPool.tls_trust:type_name -> edgeweir.node.v1.OriginTlsTrust
-	9,   // 109: edgeweir.node.v1.ActiveHealthCheck.type:type_name -> edgeweir.node.v1.ActiveHealthCheckType
-	10,  // 110: edgeweir.node.v1.Origin.scheme:type_name -> edgeweir.node.v1.OriginScheme
-	79,  // 111: edgeweir.node.v1.Origin.s3:type_name -> edgeweir.node.v1.S3Auth
-	81,  // 112: edgeweir.node.v1.CacheRule.match:type_name -> edgeweir.node.v1.CacheRuleMatch
-	11,  // 113: edgeweir.node.v1.CacheRule.action:type_name -> edgeweir.node.v1.CacheAction
-	12,  // 114: edgeweir.node.v1.CacheRule.origin_cache_control:type_name -> edgeweir.node.v1.OriginCacheControl
-	64,  // 115: edgeweir.node.v1.CacheRuleMatch.condition:type_name -> edgeweir.node.v1.RuleExpression
-	93,  // 116: edgeweir.node.v1.CertificateRef.not_after:type_name -> google.protobuf.Timestamp
-	84,  // 117: edgeweir.node.v1.TieredCache.nodes:type_name -> edgeweir.node.v1.TierNode
-	85,  // 118: edgeweir.node.v1.TieredCache.plans:type_name -> edgeweir.node.v1.TierPlan
-	87,  // 119: edgeweir.node.v1.TieredCache.latency_targets:type_name -> edgeweir.node.v1.TierLatencyTarget
-	86,  // 120: edgeweir.node.v1.TierPlan.hops:type_name -> edgeweir.node.v1.TierHop
-	90,  // 121: edgeweir.node.v1.Extension.shared_dicts:type_name -> edgeweir.node.v1.ExtensionSharedDict
-	89,  // 122: edgeweir.node.v1.Extension.listeners:type_name -> edgeweir.node.v1.ExtensionListener
-	92,  // 123: edgeweir.node.v1.SiteExtension.data:type_name -> edgeweir.node.v1.ExtensionDataItem
-	124, // [124:124] is the sub-list for method output_type
-	124, // [124:124] is the sub-list for method input_type
-	124, // [124:124] is the sub-list for extension type_name
-	124, // [124:124] is the sub-list for extension extendee
-	0,   // [0:124] is the sub-list for field type_name
+	27,  // 47: edgeweir.node.v1.L4App.origins:type_name -> edgeweir.node.v1.L4Origin
+	23,  // 48: edgeweir.node.v1.L4App.access:type_name -> edgeweir.node.v1.L4Access
+	24,  // 49: edgeweir.node.v1.L4App.bandwidth:type_name -> edgeweir.node.v1.L4Bandwidth
+	25,  // 50: edgeweir.node.v1.L4App.relay:type_name -> edgeweir.node.v1.L4Relay
+	26,  // 51: edgeweir.node.v1.L4Relay.peers:type_name -> edgeweir.node.v1.L4RelayPeer
+	1,   // 52: edgeweir.node.v1.Listener.protocol:type_name -> edgeweir.node.v1.ListenerProtocol
+	30,  // 53: edgeweir.node.v1.CacheZone.node_sizes:type_name -> edgeweir.node.v1.CacheZoneNodeSize
+	78,  // 54: edgeweir.node.v1.Site.domains:type_name -> edgeweir.node.v1.Domain
+	79,  // 55: edgeweir.node.v1.Site.origin_pool:type_name -> edgeweir.node.v1.OriginPool
+	87,  // 56: edgeweir.node.v1.Site.cache_rules:type_name -> edgeweir.node.v1.CacheRule
+	77,  // 57: edgeweir.node.v1.Site.cache_key:type_name -> edgeweir.node.v1.CacheKeyPolicy
+	75,  // 58: edgeweir.node.v1.Site.tls:type_name -> edgeweir.node.v1.TlsOptions
+	73,  // 59: edgeweir.node.v1.Site.rules:type_name -> edgeweir.node.v1.EdgeRule
+	63,  // 60: edgeweir.node.v1.Site.protection:type_name -> edgeweir.node.v1.SiteProtection
+	59,  // 61: edgeweir.node.v1.Site.waf:type_name -> edgeweir.node.v1.SiteWaf
+	55,  // 62: edgeweir.node.v1.Site.error_pages:type_name -> edgeweir.node.v1.SiteErrorPages
+	54,  // 63: edgeweir.node.v1.Site.bulk_redirects:type_name -> edgeweir.node.v1.BulkRedirect
+	51,  // 64: edgeweir.node.v1.Site.purge:type_name -> edgeweir.node.v1.PurgeMethod
+	52,  // 65: edgeweir.node.v1.Site.maintenance:type_name -> edgeweir.node.v1.Maintenance
+	53,  // 66: edgeweir.node.v1.Site.charset:type_name -> edgeweir.node.v1.Charset
+	50,  // 67: edgeweir.node.v1.Site.client_certificate:type_name -> edgeweir.node.v1.ClientCertificate
+	38,  // 68: edgeweir.node.v1.Site.auth_rules:type_name -> edgeweir.node.v1.AuthRule
+	42,  // 69: edgeweir.node.v1.Site.access_control:type_name -> edgeweir.node.v1.AccessControl
+	37,  // 70: edgeweir.node.v1.Site.image_convert:type_name -> edgeweir.node.v1.ImageConvert
+	36,  // 71: edgeweir.node.v1.Site.encoded_path_exemptions:type_name -> edgeweir.node.v1.EncodedPathExemption
+	32,  // 72: edgeweir.node.v1.Site.development_mode:type_name -> edgeweir.node.v1.DevelopmentMode
+	33,  // 73: edgeweir.node.v1.Site.markdown:type_name -> edgeweir.node.v1.Markdown
+	34,  // 74: edgeweir.node.v1.Site.ai_crawl:type_name -> edgeweir.node.v1.AiCrawlPolicy
+	98,  // 75: edgeweir.node.v1.Site.extensions:type_name -> edgeweir.node.v1.SiteExtension
+	101, // 76: edgeweir.node.v1.DevelopmentMode.expires_at:type_name -> google.protobuf.Timestamp
+	35,  // 77: edgeweir.node.v1.AiCrawlPolicy.actions:type_name -> edgeweir.node.v1.AiCrawlerAction
+	2,   // 78: edgeweir.node.v1.AuthRule.kind:type_name -> edgeweir.node.v1.AuthKind
+	39,  // 79: edgeweir.node.v1.AuthRule.basic:type_name -> edgeweir.node.v1.BasicAuth
+	40,  // 80: edgeweir.node.v1.AuthRule.forward:type_name -> edgeweir.node.v1.ForwardAuth
+	41,  // 81: edgeweir.node.v1.AuthRule.url:type_name -> edgeweir.node.v1.UrlAuth
+	43,  // 82: edgeweir.node.v1.AccessControl.hotlink:type_name -> edgeweir.node.v1.Hotlink
+	45,  // 83: edgeweir.node.v1.AccessControl.user_agents:type_name -> edgeweir.node.v1.UserAgentRules
+	46,  // 84: edgeweir.node.v1.AccessControl.cors:type_name -> edgeweir.node.v1.Cors
+	47,  // 85: edgeweir.node.v1.AccessControl.geo:type_name -> edgeweir.node.v1.GeoAccess
+	48,  // 86: edgeweir.node.v1.AccessControl.websocket:type_name -> edgeweir.node.v1.WebSocketAccess
+	49,  // 87: edgeweir.node.v1.AccessControl.security_headers:type_name -> edgeweir.node.v1.SecurityHeaders
+	44,  // 88: edgeweir.node.v1.UserAgentRules.rules:type_name -> edgeweir.node.v1.UserAgentRule
+	3,   // 89: edgeweir.node.v1.ClientCertificate.mode:type_name -> edgeweir.node.v1.ClientCertificateMode
+	56,  // 90: edgeweir.node.v1.SiteErrorPages.pages:type_name -> edgeweir.node.v1.ErrorPage
+	5,   // 91: edgeweir.node.v1.OfflineHost.match:type_name -> edgeweir.node.v1.DomainMatch
+	62,  // 92: edgeweir.node.v1.SiteWaf.exclusions:type_name -> edgeweir.node.v1.WafExclusion
+	60,  // 93: edgeweir.node.v1.SiteWaf.category_policy:type_name -> edgeweir.node.v1.WafCategoryPolicy
+	61,  // 94: edgeweir.node.v1.WafCategoryPolicy.overrides:type_name -> edgeweir.node.v1.WafCategoryOverride
+	66,  // 95: edgeweir.node.v1.SiteProtection.cc:type_name -> edgeweir.node.v1.CcPolicy
+	65,  // 96: edgeweir.node.v1.SiteProtection.challenge_text:type_name -> edgeweir.node.v1.ChallengeText
+	64,  // 97: edgeweir.node.v1.SiteProtection.interactive:type_name -> edgeweir.node.v1.ChallengeProvider
+	70,  // 98: edgeweir.node.v1.RuleExpression.children:type_name -> edgeweir.node.v1.RuleExpression
+	70,  // 99: edgeweir.node.v1.RuleAction.target:type_name -> edgeweir.node.v1.RuleExpression
+	72,  // 100: edgeweir.node.v1.RuleAction.set_query:type_name -> edgeweir.node.v1.QueryParam
+	70,  // 101: edgeweir.node.v1.QueryParam.expression:type_name -> edgeweir.node.v1.RuleExpression
+	70,  // 102: edgeweir.node.v1.EdgeRule.expression:type_name -> edgeweir.node.v1.RuleExpression
+	71,  // 103: edgeweir.node.v1.EdgeRule.action:type_name -> edgeweir.node.v1.RuleAction
+	101, // 104: edgeweir.node.v1.HttpChallenge.expires_at:type_name -> google.protobuf.Timestamp
+	4,   // 105: edgeweir.node.v1.CacheKeyPolicy.query:type_name -> edgeweir.node.v1.CacheKeyQuery
+	5,   // 106: edgeweir.node.v1.Domain.match:type_name -> edgeweir.node.v1.DomainMatch
+	6,   // 107: edgeweir.node.v1.OriginPool.policy:type_name -> edgeweir.node.v1.LoadBalancePolicy
+	84,  // 108: edgeweir.node.v1.OriginPool.origins:type_name -> edgeweir.node.v1.Origin
+	82,  // 109: edgeweir.node.v1.OriginPool.health_check:type_name -> edgeweir.node.v1.PassiveHealthCheck
+	83,  // 110: edgeweir.node.v1.OriginPool.connection:type_name -> edgeweir.node.v1.OriginConnection
+	80,  // 111: edgeweir.node.v1.OriginPool.active_health_check:type_name -> edgeweir.node.v1.ActiveHealthCheck
+	81,  // 112: edgeweir.node.v1.OriginPool.session_affinity:type_name -> edgeweir.node.v1.SessionAffinity
+	8,   // 113: edgeweir.node.v1.OriginPool.protocol:type_name -> edgeweir.node.v1.OriginProtocol
+	7,   // 114: edgeweir.node.v1.OriginPool.tls_trust:type_name -> edgeweir.node.v1.OriginTlsTrust
+	100, // 115: edgeweir.node.v1.OriginPool.stream_policies:type_name -> edgeweir.node.v1.StreamPolicy
+	9,   // 116: edgeweir.node.v1.ActiveHealthCheck.type:type_name -> edgeweir.node.v1.ActiveHealthCheckType
+	10,  // 117: edgeweir.node.v1.Origin.scheme:type_name -> edgeweir.node.v1.OriginScheme
+	86,  // 118: edgeweir.node.v1.Origin.s3:type_name -> edgeweir.node.v1.S3Auth
+	85,  // 119: edgeweir.node.v1.Origin.obs:type_name -> edgeweir.node.v1.ObsAuth
+	88,  // 120: edgeweir.node.v1.CacheRule.match:type_name -> edgeweir.node.v1.CacheRuleMatch
+	11,  // 121: edgeweir.node.v1.CacheRule.action:type_name -> edgeweir.node.v1.CacheAction
+	12,  // 122: edgeweir.node.v1.CacheRule.origin_cache_control:type_name -> edgeweir.node.v1.OriginCacheControl
+	70,  // 123: edgeweir.node.v1.CacheRuleMatch.condition:type_name -> edgeweir.node.v1.RuleExpression
+	101, // 124: edgeweir.node.v1.CertificateRef.not_after:type_name -> google.protobuf.Timestamp
+	91,  // 125: edgeweir.node.v1.TieredCache.nodes:type_name -> edgeweir.node.v1.TierNode
+	92,  // 126: edgeweir.node.v1.TieredCache.plans:type_name -> edgeweir.node.v1.TierPlan
+	94,  // 127: edgeweir.node.v1.TieredCache.latency_targets:type_name -> edgeweir.node.v1.TierLatencyTarget
+	93,  // 128: edgeweir.node.v1.TierPlan.hops:type_name -> edgeweir.node.v1.TierHop
+	97,  // 129: edgeweir.node.v1.Extension.shared_dicts:type_name -> edgeweir.node.v1.ExtensionSharedDict
+	96,  // 130: edgeweir.node.v1.Extension.listeners:type_name -> edgeweir.node.v1.ExtensionListener
+	99,  // 131: edgeweir.node.v1.SiteExtension.data:type_name -> edgeweir.node.v1.ExtensionDataItem
+	132, // [132:132] is the sub-list for method output_type
+	132, // [132:132] is the sub-list for method input_type
+	132, // [132:132] is the sub-list for extension type_name
+	132, // [132:132] is the sub-list for extension extendee
+	0,   // [0:132] is the sub-list for field type_name
 }
 
 func init() { file_edgeweir_node_v1_config_proto_init() }
@@ -10240,16 +11025,16 @@ func file_edgeweir_node_v1_config_proto_init() {
 	if File_edgeweir_node_v1_config_proto != nil {
 		return
 	}
-	file_edgeweir_node_v1_config_proto_msgTypes[14].OneofWrappers = []any{}
-	file_edgeweir_node_v1_config_proto_msgTypes[52].OneofWrappers = []any{}
-	file_edgeweir_node_v1_config_proto_msgTypes[76].OneofWrappers = []any{}
+	file_edgeweir_node_v1_config_proto_msgTypes[18].OneofWrappers = []any{}
+	file_edgeweir_node_v1_config_proto_msgTypes[58].OneofWrappers = []any{}
+	file_edgeweir_node_v1_config_proto_msgTypes[83].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_edgeweir_node_v1_config_proto_rawDesc), len(file_edgeweir_node_v1_config_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   80,
+			NumMessages:   88,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -18,15 +18,24 @@ Edge node for [Edgeweir](https://github.com/marvinli001/edgeweir): the `edgeweir
 | Access policy | IP / GeoIP lists, phased rules (expression functions, dynamic redirects and rewrites, query edits, bulk redirects, origin rules and origin groups, per-request overrides of site settings, compression rules), WAF (ban, custom responses, closing the connection, skipping later checks; form, multipart and JSON body fields), rate limits (with bans), request / response transforms, all hot-updated; dynamic bans and a greylist (challenge or rate limit) within seconds; platform bans and per-IP connection count / new connection rate limits optionally enforced in the kernel with nftables |
 | OWASP CRS | Per-site managed rules (ModSecurity v3 + CRS 4.29.0): detect only / block (rules switch it per request or turn it off), paranoia level, anomaly threshold, excluded rules (site-wide or by path, optionally only for some arguments, cookies or headers), request body inspection limit; cache hits are inspected too, sites without CRS never pass through ModSecurity |
 | API security | Passive endpoint discovery, OpenAPI request validation, static-public-key JWT and HTTP GraphQL AST limits; observe/enforce modes and per-check exceptions; JWT scopes bypass caching |
-| Challenges and CC mitigation | Four challenge levels (cookie redirect, JS, proof of work, image captcha), signed passes, a site's own challenge page texts, bans after repeated challenge failures, verified search engine crawlers skip challenges, node-local tiered CC mitigation, JA4 fingerprints |
+| Challenges and CC mitigation | Four challenge levels (cookie redirect, JS, proof of work, interactive), built-in images, slider puzzles, ordered text selection, image rotation, managed challenges and third-party widgets, signed passes, a site's own challenge page texts, bans after repeated wrong answers, verified search engine crawlers skip challenges, node-local tiered CC mitigation, on-demand JA3 and JA4 fingerprints |
 | Cache and origins | `Host` routing, `proxy_cache`, cache rules with expression conditions and browser TTLs, origin-pool load balancing, HTTP/2 to origins and end-to-end gRPC, passive and active health checks, session affinity (signed cookie), purge (URL, prefix, host, site, Cache-Tag), prefetch (URLs and sitemaps, desktop and mobile variants, HTTP and HTTPS) |
-| Layer-4 forwarding | TCP / UDP ports forwarded to origins: weights, backup origins, passive health checks and retries on connect failures, connect and idle timeouts, allow / block lists, per-node concurrent and new-per-second limits; PROXY protocol v1 / v2 towards origins, listeners that accept the PROXY protocol; adding or removing ports reloads without dropping open connections, everything else is hot-updated; per-minute connections, refusals, peak concurrency and bytes |
+| Streaming | `stream-policies-v1` matches bound hosts, effective paths and methods. Upload and response buffering are independent on both proxy hops for SSE and AI requests |
+| Layer-4 forwarding | TCP / UDP port ranges, weights, backups, passive health checks, connect and idle timeouts, TLS termination, PROXY v1/v2, IP lists and per-node limits |
+| Layer-4 source policy | Per-IP concurrency and new-session limits span all ports of an application. Country lists distinguish unknown addresses from database failures. Enhanced policies with PROXY input require trusted CIDRs |
+| Layer-4 budgets and relays | TCP backpressure in stream Lua, whole-packet UDP budgets on the local agent. Node certificates authenticate a single TLS or QUIC DATAGRAM hop (1150-byte UDP payload limit). Check per-protocol capabilities and configuration acknowledgements before use |
 | Error pages | 403 / 429 / 502 / 503 / 504 from site templates or built-in pages (Chinese and English), optionally replacing origin errors; platform pages for unknown and disabled sites; `X-Request-Id` |
 | Statistics and logs | Per-minute statistics of sites and layer-4 applications (persisted, resumed by sequence), Top URL / IP and bounded dimensions: countries, networks (ASN), referring hosts, browsers / operating systems / devices, HTTP and TLS versions, block reasons and challenges; sampled access logs (off by default) with User-Agent, Referer, protocol, country, origin and block reason, optionally the query string, request headers and the connection's peer address, and blocked requests logged whatever the sample rate; `edgeweir-node accesslog` shows requests live on the node |
 | Probes and host metrics | Regional probes `edgeweir-node probe` (no OpenResty) and nodes that also probe: TCP, HTTP and HTTPS checks of the targets the console names, reporting latency and loss; the edge listeners' health endpoint `/.edgeweir/health`; heartbeats carry CPU, load, memory, egress bandwidth and active connections |
 | GeoIP | Local MMDB lookups; release images and packages bundle IPinfo Lite (country, ASN) |
 | Configuration reliability | Validated apply, rollback on activation failure, persisted last-known-good (LKG) configuration; serves LKG while the console is unreachable |
 | Signed upgrades | `supervise` parent process, locally pinned release source and trust anchor, node-group trials, automatic rollback |
+
+## Tier path measurements
+
+`tier-path-v1` accepts 90-second leases over the node channel. Each 30-second round probes up to three peers and 64 targets total with at most eight concurrent TCP connections. Peer probes use the tier mTLS port. Origin probes require an applied latency target and enforce the origin address policy. Participating nodes with server certificates keep the tier listener available. Only lower tiers authorized by a plan can fetch content.
+
+Heartbeats carry five minutes of RTT samples, jitter and probe failure ratios. Timeouts contribute no RTT. The access log's `tier` field identifies the responding peer and cache status, `origin` after fallback, or an empty value on a local hit. A disconnected agent stops probing after lease expiry and continues serving its last applied plan.
 
 ## Architecture
 
@@ -108,18 +117,20 @@ After the install the console manages the node through the node channel only; SS
 | Decommission | The console's decommission task (`decommission-v1`): the node reports it, stops serving, deletes its identity, configuration and cache, and does not start again (also after a reboot) until it is enrolled anew; the packages stay |
 | Still needs SSH | Re-enrolling after the key is lost or the certificate expired while offline, changing local settings (`/etc/default/edgeweir-node`, the kernel-ban drop-in), removing the packages |
 
-edgeweir-openresty 1.31.1.1-7 retains the NGINX HTTP/2 fixes for CVE-2026-123007 and CVE-2026-123633 and the HTTP/3 fix for CVE-2026-121810, and includes libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6. Drain one node at a time, upgrade both matching system packages and restart the `edgeweir-node` service, or recreate the container with the corresponding image. Restore traffic after `edgeweir-node healthcheck`, WAF allow and block checks, cache checks and a site check over each enabled protocol succeed. Console self-updates cover only the agent and Lua. Run `edgeweir-node version --runtime-requirements` to inspect native package requirements. The [native upgrade guide](packaging/openresty/UPGRADING.md) describes behavior changes and rollback requirements.
+JA3 requires a runtime with the complete ClientHello extension accessor (edgeweir-openresty 1.31.1.1-8). Check for `ja3-v1` before using `tls.ja3` in rules or rate keys. It covers TLS 1.2/1.3 on HTTP/1 and HTTP/2, including resumed connections. HTTP/3 is unsupported. Plain HTTP has no fingerprint. Logging and approximate statistics are separate opt-ins. Remove rules and disable both before downgrading.
+
+edgeweir-openresty 1.31.1.1-8 retains the NGINX HTTP/2 fixes for CVE-2026-123007 and CVE-2026-123633 and the HTTP/3 fix for CVE-2026-121810, and includes libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6. Drain one node at a time, upgrade both matching system packages and restart the `edgeweir-node` service, or recreate the container with the corresponding image. Restore traffic after `edgeweir-node healthcheck`, WAF allow and block checks, cache checks and a site check over each enabled protocol succeed. Console self-updates cover only the agent and Lua. Run `edgeweir-node version --runtime-requirements` to inspect native package requirements. The [native upgrade guide](packaging/openresty/UPGRADING.md) describes behavior changes and rollback requirements.
 
 ### deb / rpm
 
 Requirements: glibc 2.34 or later (RHEL / Rocky / AlmaLinux 9, Debian 12, Ubuntu 22.04 and newer), amd64 or arm64. The agent runs OpenResty as a child process; if OpenResty's own packages are installed, disable their service (`sudo systemctl disable --now openresty`).
 
-Artifacts: `edgeweir-node_<version>_<arch>.deb` (`amd64`, `arm64`), `edgeweir-node-<version>-1.<arch>.rpm` (`x86_64`, `aarch64`), `edgeweir-openresty_1.31.1.1-7_<arch>.deb` / `edgeweir-openresty-1.31.1.1-7.<arch>.rpm`, the `edgeweir-openresty-modsecurity` packages named alike, `checksums.txt*`. [Verify](#verify-release-artifacts) before installing.
+Artifacts: `edgeweir-node_<version>_<arch>.deb` (`amd64`, `arm64`), `edgeweir-node-<version>-1.<arch>.rpm` (`x86_64`, `aarch64`), `edgeweir-openresty_1.31.1.1-8_<arch>.deb` / `edgeweir-openresty-1.31.1.1-8.<arch>.rpm`, the `edgeweir-openresty-modsecurity` packages named alike, `checksums.txt*`. [Verify](#verify-release-artifacts) before installing.
 
 ```sh
-sudo apt install ./edgeweir-openresty_1.31.1.1-7_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-7_amd64.deb \
+sudo apt install ./edgeweir-openresty_1.31.1.1-8_amd64.deb ./edgeweir-openresty-modsecurity_1.31.1.1-8_amd64.deb \
   ./edgeweir-node_<version>_amd64.deb
-# or sudo dnf install ./edgeweir-openresty-1.31.1.1-7.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-7.x86_64.rpm \
+# or sudo dnf install ./edgeweir-openresty-1.31.1.1-8.x86_64.rpm ./edgeweir-openresty-modsecurity-1.31.1.1-8.x86_64.rpm \
 #      ./edgeweir-node-<version>-1.x86_64.rpm
 sudo install -m 0600 /dev/stdin /root/edgeweir-token <<< '<token>'
 sudo edgeweir-node enroll --server https://console.example.com:8443 --token-file /root/edgeweir-token --ca-sha256 <sha256>
@@ -249,7 +260,7 @@ Nodes and probes reach the console at the URL in `identity.json` (`probe.json`) 
 ## Command line
 
 ```text
-EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--force | --if-not-enrolled]
+EDGEWEIR_TOKEN=TOKEN edgeweir-node enroll --server URL --ca-sha256 HEX [--server-name NAME] [--state-dir DIR] [--lua-dir DIR] [--force | --if-not-enrolled]
 edgeweir-node enroll --server URL --token-file PATH --ca-sha256 HEX ...
 edgeweir-node run [--manage-nginx] [--state-dir DIR] [--nginx-bin BIN] [--nginx-prefix DIR]
                   [--lua-dir DIR] [--cache-dir DIR] [--control-socket PATH] [--default-port 80]
@@ -284,6 +295,7 @@ edgeweir-node version
 | `--token-file` | none | One-time token file (surrounding whitespace ignored) |
 | `--token` | none | One-time token; visible in the process list, prefer `EDGEWEIR_TOKEN` or `--token-file` |
 | `--server-name` | host of `--server` | TLS server name to verify |
+| `--lua-dir` | `/usr/share/edgeweir-node/lua` | Directory containing `edgeweir/*.lua` |
 | `--state-dir` | `/var/lib/edgeweir-node` | State directory |
 | `--force` | off | Replace an existing identity (re-enroll); refused while `run` runs, stop the node first (e.g. `systemctl stop edgeweir-node`) |
 | `--if-not-enrolled` | off | Succeed when already enrolled with the console of `--ca-sha256` (no token needed, nothing sent); exit 11 when the identity belongs to another console. Excludes `--force` |
@@ -424,6 +436,18 @@ COMPOSE_PROJECT_NAME=node-e2e-2 E2E_NODE_PORT=38080 E2E_PP_PORT=38081 E2E_HELPER
 
 Conventions and proto generation: [CONTRIBUTING.md](CONTRIBUTING.md) (Chinese).
 
+### Streaming checks
+
+In an isolated Linux environment set `NGINX_BIN` to the packaged OpenResty binary and `MODSECURITY_MODULE` to the matching module. Run `go test -tags streamtest -count=1 -v ./internal/render -run TestLiveStream`. The test renders the production template and installs a site table with two loopback origins. It checks ten timestamped events, slow uploads, body inspection, cancellation, idle timeout, identity isolation and disabling policies. Compare disabling buffering at the edge, at the origin, on both hops and after clearing the policy. Omitting the module skips body inspection. Set `STREAM_LONG=1` to include a 310-second heartbeat stream and minute counter drains. Check request and byte counts separately from delayed analytics dimensions.
+
+In the same environment run `go test -tags streamtest -count=1 -v ./internal/render -run '^TestStreamProtocols$'` for HTTP/1.1, HTTP/2, HTTP/3, WebSocket, gRPC trailers and mTLS. This needs OpenSSL and curl with HTTP/3 support. Optionally set `STREAM_CONFIG` to a test NodeConfig protobuf to verify its content hash and consume its policies. Use one site bound to `chat.test` with a response-only streaming GET/POST segment prefix `/stream` (15 seconds idle) and bidirectional streaming for PUT on the exact path `/upload`. Both policies bypass cache. The test supplies loopback origins.
+
+Exact paths precede the longest segment prefix after rewrites. Disabling either buffer bypasses cache. Unbuffered uploads use exact site and rule body limits. Changing the set of modes or upload limits reloads the configuration. Old workers keep their existing drain deadline. The upstream read/write idle interval is 15–3600 seconds, independent of connection, client and shutdown timers. The node adds no heartbeats. Traffic is counted once at the edge on completion. The `info` log records header and first body timing and the termination reason. Check old cache entries before disabling policies and purge affected URLs if needed.
+
+The node renders dedicated locations for upload limits. A configuration can use up to 17 distinct body limits across sites with request buffering disabled and their applicable configuration rules, including unlimited. Above this count the node rejects the configuration and keeps the previous one. Consolidate limits before rollout.
+
+When the node renders cache-bypassing streaming locations, shared CRS inspection locations log only `crit` and higher to stderr for all sites. This prevents native ModSecurity intervention messages from exposing matched bodies. Use rule IDs and verdict statistics to investigate blocks.
+
 ## Native extension sidecars
 
 Only install native code signed by trusted publishers. Pin keys with `--extension-keys` and check the Linux architecture, dynamic loader and libraries on each node. Online activation rejects a missing native binary or an invalid ELF entry point. The extension kill switch, listener restrictions and `--no-extensions` still apply.
@@ -506,3 +530,17 @@ Bundled GeoIP data: [IPinfo Lite](https://ipinfo.io/lite), [CC BY-SA 4.0](https:
 ### Local cache reads
 
 extensions-cache-only-v1 requires the request-level cache patch in edgeweir-openresty 1.31.1.1-7. The agent probes the runtime at startup. Upgrade the runtime and all target nodes and check their capability and protection receipts before activation. Keep rejection records after disable and keep old clients off incompatible nodes. Run `NGINX_BIN=/path/to/nginx bash test/e2e/cache-only.sh` to verify fresh, cold and expired entries.
+
+## Huawei Cloud OBS
+
+With a custom Lua installation, pass the same `--lua-dir` to `enroll` and `run`. Enrollment in a cluster using OBS requires the signing module and its proxy integration.
+
+`origin-obs-v1` requires the agent and the installed OBS Lua module. Only the node connecting to the bucket signs GET and HEAD with [native OBS header authentication](https://support.huaweicloud.com/api-obs/obs_04_0010.html). It verifies the regional virtual host over HTTPS, skips anonymous probes and never follows redirects. Keep the private node state protected. OBS credentials in `credentials.json` are encrypted using `obs.key` (0600). Remove OBS origins and confirm activation before downgrading.
+
+The signer decodes percent escapes once, treats plus as a literal byte, rejects empty or dot segments and malformed escapes, then re-encodes UTF-8 bytes for the wire. Only `versionId` and the six OBS `response-*` overrides are signed, sorted by name. Repeated or empty values are rejected. Visitor signing parameters are removed. Multiple origins in the same OBS group bypass cache.
+
+### Cross-node defense
+
+`defense-v1` uses an independent 8 MiB shared dictionary and bounded report queue. Ingress counts once after access policy and greylist rate checks, before cache lookup. Cache hits count. Local listeners, prefetches, internal redirects, subrequests, challenges, ACME and upper-tier fetches are excluded. Each five-second site bucket holds up to 4096 distinct keys. Empty buckets, missing values and overflow are explicit. Dropped or expired reports reduce coverage.
+
+New `GetDefense` generations replace scoped challenges. Matching GET/HEAD HTML requests retain the stronger challenge. Single-address actions use `GetBans`. Absolute expiry applies offline. Pause and wait for synchronization or expiry before rolling back.

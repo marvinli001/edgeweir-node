@@ -65,6 +65,10 @@ local function dimensions(b, d)
     if evicted then b.asn_names[evicted] = nil end
     if b.asns[d.asn] and d.as_name ~= "" then b.asn_names[d.asn] = d.as_name end
   end
+  if d.ja3 then
+    b.ja3 = b.ja3 or {}
+    observe(b.ja3, d.ja3, _M.DIM_CAPACITY)
+  end
   if d.referer then observe(b.referers, d.referer, _M.DIM_CAPACITY) end
   add(b.browsers, d.browser); add(b.oses, d.os); add(b.devices, d.device)
   add(b.http, d.http); add(b.tls, d.tls)
@@ -99,7 +103,7 @@ end
 -- for the built-in image, or a provider kind) ending in outcome (issued,
 -- passed, failed, escalated, fallback) for site in the current minute
 -- (MinuteStats.challenge_outcomes, feature challenge-v3).
-function _M.outcome(site_id, kind, outcome)
+function _M.outcome(site_id, kind, outcome, amount)
   if ngx.var.edgeweir_local == "1" then return end
   local bucket = bucket_for(site_id, math.floor(ngx.time() / 60) * 60)
   if not bucket then return end
@@ -109,7 +113,7 @@ function _M.outcome(site_id, kind, outcome)
     bucket.ch_out = m
   end
   local key = kind .. ":" .. outcome
-  m[key] = (m[key] or 0) + 1
+  m[key] = (m[key] or 0) + (amount or 1)
 end
 
 -- Upper bounds (ms) of the header time buckets; one more bucket counts

@@ -264,7 +264,8 @@ function _M.build(site, req, epoch)
     parts[#parts + 1] = escape(req.host or "", ESC_HOST)
   end
   parts[#parts + 1] = escape(req.path, ESC_PATH)
-  local q = _M.normalize_query(req.args, key)
+  if req.obs_group then parts[#parts + 1] = "|obs=" .. req.obs_group end
+  local q = req.obs_group and (req.args or "") or _M.normalize_query(req.args, key)
   if q ~= "" then
     parts[#parts + 1] = "?"
     parts[#parts + 1] = escape(q, ESC_QUERY)

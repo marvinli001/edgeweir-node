@@ -22,6 +22,7 @@ var ChallengeKinds = append(slices.Clone(ChallengeTypes), "managed")
 // FeatureChallengeV3: the managed challenge and third-party interactive
 // providers (SiteProtection.interactive, proto v1.9.0).
 const FeatureChallengeV3 = "challenge-v3"
+const FeatureChallengeV4 = "challenge-v4"
 
 // ProviderKinds are the third-party widgets of the interactive challenge.
 var ProviderKinds = []string{"turnstile", "recaptcha_v2", "recaptcha_v3", "recaptcha_enterprise", "tencent", "aliyun", "geetest"}
@@ -107,8 +108,10 @@ type Protection struct {
 // the data plane only knows the public fields.
 type ChallengeProvider struct {
 	Kind              string `json:"kind"`
-	SiteKey           string `json:"site_key"`
-	CredentialID      string `json:"credential_id"`
+	SiteKey           string `json:"site_key,omitempty"`
+	CredentialID      string `json:"credential_id,omitempty"`
+	BuiltinKind       string `json:"builtin_kind,omitempty"`
+	Alternative       string `json:"alternative,omitempty"`
 	CredentialVersion uint64 `json:"-"`
 	// MinScore is in hundredths (recaptcha_v3, recaptcha_enterprise).
 	MinScore  uint32 `json:"min_score,omitempty"`
@@ -130,6 +133,17 @@ func buildChallengeProvider(p *nodev1.ChallengeProvider) (*ChallengeProvider, er
 	}
 	out := &ChallengeProvider{Kind: p.GetKind(), SiteKey: p.GetSiteKey(), CredentialID: p.GetCredentialId(), CredentialVersion: p.GetCredentialVersion()}
 	switch {
+	case out.Kind == "builtin":
+		out.BuiltinKind, out.Alternative = p.GetBuiltinKind(), p.GetAlternative()
+		if !slices.Contains([]string{"slider", "click", "rotate"}, out.BuiltinKind) ||
+			(out.Alternative != "image" && out.Alternative != "pow_high") ||
+			out.SiteKey != "" || out.CredentialID != "" || out.CredentialVersion != 0 ||
+			p.GetMinScore() != 0 || p.GetProjectId() != "" || p.GetRegion() != "" || p.GetPrefix() != "" {
+			return nil, fmt.Errorf("%w: invalid builtin challenge", ErrRejected)
+		}
+		return out, nil
+	case p.GetBuiltinKind() != "" || p.GetAlternative() != "":
+		return nil, fmt.Errorf("%w: builtin settings on external provider", ErrRejected)
 	case !slices.Contains(ProviderKinds, out.Kind):
 		return nil, fmt.Errorf("%w: unsupported interactive provider %q", ErrRejected, out.Kind)
 	case !providerKeyRE.MatchString(out.SiteKey):

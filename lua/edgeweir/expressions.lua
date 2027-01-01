@@ -447,17 +447,27 @@ end
 
 -- compile_value compiles a value expression (RuleAction.target) into a
 -- function of the request values that returns its string.
-function _M.compile_value(e)
+local function is_ja3(field) return field == "tls.ja3" end
+
+function _M.compile_value(e, header)
   assert(type(e) == "table", "missing value expression")
-  return value(e)
+  local fn = value(e)
+  if not _M.reads(e, is_ja3) then return fn end
+  return function(req)
+    if not require("edgeweir.ja3").valid(req["tls.ja3"]) then
+      if header then return nil end
+      return ""
+    end
+    return fn(req)
+  end
 end
 
-function _M.compile(e, lists)
+local function compile(e, lists)
   local op, typ = e.op, value_type(e)
   if op == "literal" then local yes = e.value == "true"; return function() return yes end end
-  if op == "not" then local fn = _M.compile(e.children[1], lists); return function(req) return not fn(req) end end
+  if op == "not" then local fn = compile(e.children[1], lists); return function(req) return not fn(req) end end
   if op == "and" or op == "or" then
-    local fns = {}; for _, child in ipairs(e.children) do fns[#fns + 1] = _M.compile(child, lists) end
+    local fns = {}; for _, child in ipairs(e.children) do fns[#fns + 1] = compile(child, lists) end
     return function(req)
       for _, fn in ipairs(fns) do
         local v = fn(req)
@@ -549,5 +559,14 @@ function _M.reads(e, test)
     if _M.reads(c, test) then return true end
   end
   return false
+end
+-- Guard the whole condition: neither negation nor an alternate branch
+-- can turn a missing fingerprint into a match.
+function _M.compile(e, lists)
+  local fn = compile(e, lists)
+  if not _M.reads(e, is_ja3) then return fn end
+  return function(req)
+    return require("edgeweir.ja3").valid(req["tls.ja3"]) and fn(req)
+  end
 end
 return _M

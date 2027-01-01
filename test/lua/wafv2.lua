@@ -64,6 +64,8 @@ local function site(id, domain, extra)
 end
 
 local W_RULES = {
+  rule("site-allow", "waf-custom", path_is("/global-deny"), { kind = "allow" }),
+  rule("site-deny", "waf-custom", path_is("/global-skip"), { kind = "block", status_code = 403 }),
   rule("r-crs", "config", path_starts("/crsoff"), { kind = "config", crs = "off" }),
   rule("r-detect", "config", path_starts("/detect"), { kind = "config", crs = "detect" }),
   rule("r-ban", "waf-custom", path_is("/ban"), { kind = "ban", ban_seconds = 600, ban_prefix_v4 = 24 }),
@@ -89,6 +91,8 @@ local W_RULES = {
 }
 
 local PLATFORM_RULES = {
+  rule("global-skip", "waf-custom", path_is("/global-skip"), { kind = "skip", skip = { "rules" } }),
+  rule("global-deny", "waf-custom", any(path_is("/global-deny"), path_is("/global-skip")), { kind = "block", status_code = 451 }),
   rule("p-ban", "waf-custom", path_is("/pban"), { kind = "ban", ban_seconds = 600, ban_scope = "platform", ban_prefix_v6 = 48 }),
   rule("p-skip", "waf-custom", path_starts("/pskip"), { kind = "skip", skip = { "rate_limits" } }),
   rule("p-rl", "ratelimit", any(path_starts("/rlskip"), path_starts("/pskip")),
@@ -247,6 +251,16 @@ test("close: 444, no response", function()
   passes({ uri = "/close", ["local"] = true }, "local listener")
 end)
 
+test("router: site allow cannot undo a global block; global skip rules leaves the site group active", function()
+  local out = answered({ uri = "/global-deny" }, 451, "policy-denied")
+  eq(out.ctx.edgeweir_reason_rule, "global-deny")
+  eq(out.ctx.edgeweir_policy.allowed, nil)
+  eq(out.exec, nil, "stopped before CRS")
+  out = answered({ uri = "/global-skip" }, 403, "policy-denied")
+  eq(out.ctx.edgeweir_reason_rule, "site-deny")
+  eq(out.exec, nil)
+end)
+
 test("skip: rules of the scope, then evaluation goes on; challenges; the CRS", function()
   local out = passes({ uri = "/skip/x" }, "the block after the skip")
   eq(out.exec, "@edgeweir_waf_0", "into the CRS")
@@ -269,6 +283,7 @@ end)
 test("skip rate_limits: a platform rule skips every rate limit, a site rule only the site's", function()
   passes({ uri = "/pskip/a", addr = "192.0.2.20" })
   passes({ uri = "/pskip/b", addr = "192.0.2.20" }, "platform skip: no rate limit")
+  eq(#ngx.shared.edgeweir_rate_77:get_keys(0), 0, "neither scope counted")
   passes({ uri = "/rlskip/a", addr = "192.0.2.21" })
   answered({ uri = "/rlskip/b", addr = "192.0.2.21" }, 429, "policy-denied", "site skip: the platform's rate limit stays")
   eq(#bans.drain(), 0, "the platform's rate limit bans nobody")
@@ -317,6 +332,11 @@ test("request body: form, JSON and truncated bodies, read once per request", fun
   passes({ uri = "/j", method = "POST", body = '{"cmd":["ls"]}', headers = { ["content-type"] = "application/json" } })
   reads = 0
   local big = string.rep("x", 2000)
+  local out = answered({ uri = "/upload", method = "POST", body = '{"cmd":["rm"],"pad":"' .. big .. '"}',
+    headers = { ["content-type"] = "application/json" } }, 403, "policy-denied")
+  eq(out.ctx.edgeweir_reason_rule, "r-trunc", "the JSON prefix never matched r-json")
+  eq(out.ctx.edgeweir_policy.values["http.request.body.truncated"], true)
+  eq(reads, 0, "over-limit JSON was not read")
   answered({ uri = "/upload", method = "POST", body = big, headers = { ["content-type"] = "application/octet-stream" } }, 403, "policy-denied",
     "over the site's limit: truncated")
   eq(reads, 0, "never read")

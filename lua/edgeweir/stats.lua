@@ -55,8 +55,8 @@ end
 -- Challenge outcomes (challenge-v3): "<kind>:<outcome>".
 local OUTCOME_KEYS = {}
 for _, kind in ipairs({ "cookie302", "js", "pow", "managed", "captcha", "turnstile", "recaptcha_v2", "recaptcha_v3",
-  "recaptcha_enterprise", "tencent", "aliyun", "geetest" }) do
-  for _, outcome in ipairs({ "issued", "passed", "failed", "escalated", "fallback" }) do
+  "recaptcha_enterprise", "tencent", "aliyun", "geetest", "slider", "click", "rotate" }) do
+  for _, outcome in ipairs({ "issued", "passed", "failed", "escalated", "fallback", "expired", "used", "unsupported", "overload", "error", "alternative", "solve_ms" }) do
     OUTCOME_KEYS[kind .. ":" .. outcome] = true
   end
 end
@@ -134,11 +134,11 @@ end
 -- either), where the request context comes back first and matched CRS
 -- rules are counted.
 function _M.log(waf_location)
-  local waf_ids, waf_blocked
+  local waf_ids, waf_blocked, categories
   if waf_location then
     local waf = require("edgeweir.waf")
     waf.restore()
-    waf_ids, waf_blocked = waf.result()
+    waf_ids, waf_blocked, categories = waf.result()
   end
   local var = ngx.var
   -- Prefetches (the local listeners) are not traffic of the site.
@@ -147,6 +147,7 @@ function _M.log(waf_location)
   end
   local ctx = ngx.ctx
   if waf_blocked then reasons.set("crs") end
+  if ctx.stream_location then require("edgeweir.stream").log(ctx, var) end
   local ctx_site = ctx.edgeweir_site
   local site = var.edgeweir_site
   if not site or site == "" then
@@ -180,7 +181,13 @@ function _M.log(waf_location)
   dict:incr(p .. "req", 1, 0, TTL)
   local out = tonumber(var.bytes_sent)
   local path = accesslogs.path(ctx, var)
-  top.log(site, minute, path, var.remote_addr, _M.dimensions(var, geo, out or 0))
+  local dimensions = _M.dimensions(var, geo, out or 0)
+  if ctx_site and ctx_site.id == site and ctx_site.aggregate_ja3 then
+    local digest, state = require("edgeweir.ja3").value(ctx_site)
+    dimensions.ja3 = digest
+    dict:incr(p .. "j" .. state, 1, 0, TTL)
+  end
+  top.log(site, minute, path, var.remote_addr, dimensions)
   if crawler then
     local clean = path and path:match("^[^?#]*")
     top.crawler(site, minute, crawler.id, crawler.verification, ngx.status, out or 0,
@@ -212,6 +219,15 @@ function _M.log(waf_location)
   -- MinuteStats.markdown_responses).
   if markdown.converted(var.upstream_http_x_edgeweir_markdown_converted, ngx.status, var.request_method) > 0 then
     dict:incr(p .. "md", 1, 0, TTL)
+  end
+  if waf_blocked then dict:incr(p .. "blocked", 1, 0, TTL) end
+  if categories then
+    for name, hit in pairs(categories) do
+      local key = p .. "c:" .. name .. ":"
+      dict:incr(key .. "hits", 1, 0, TTL)
+      dict:incr(key .. (hit.observe and "observed" or "scored"), 1, 0, TTL)
+      dict:incr(key .. (hit.observe and "observed_score" or "blocking_score"), hit.score, 0, TTL)
+    end
   end
   if waf_ids then
     for i = 1, #waf_ids do
@@ -447,6 +463,10 @@ function _M.drain(now)
           b.bytes_sent = b.bytes_sent + v
         elseif metric == "in" then
           b.bytes_received = b.bytes_received + v
+        elseif sub(metric, 1, 1) == "j" then
+          local state = sub(metric, 2)
+          b.ja3_states = b.ja3_states or {}
+          b.ja3_states[state] = (b.ja3_states[state] or 0) + v
         elseif metric == "hit" then
           b.cache_hits = b.cache_hits + v
         elseif metric == "miss" then
@@ -467,6 +487,14 @@ function _M.drain(now)
         elseif sub(metric, 1, 1) == "s" then
           local code = sub(metric, 2)
           b.status_codes[code] = (b.status_codes[code] or 0) + v
+        elseif metric == "blocked" then
+          b.waf_blocked = v
+        elseif sub(metric, 1, 2) == "c:" then
+          local name, field = metric:match("^c:(%a+):([a-z_]+)$")
+          b.waf_categories = b.waf_categories or {}
+          local counts = b.waf_categories[name] or {}
+          counts[field] = v
+          b.waf_categories[name] = counts
         elseif sub(metric, 1, 1) == "w" then
           local id = sub(metric, 2)
           b.waf_rules = b.waf_rules or {}
@@ -493,12 +521,19 @@ function _M.drain(now)
     bucket.top_urls = bucket.top_urls or {}; bucket.top_ips = bucket.top_ips or {}
     for value, count in pairs(record.urls or {}) do bucket.top_urls[value] = (bucket.top_urls[value] or 0) + count end
     for value, count in pairs(record.ips or {}) do bucket.top_ips[value] = (bucket.top_ips[value] or 0) + count end
+    if record.ja3 then
+      local into = bucket.top_ja3 or {}
+      for digest, n in pairs(record.ja3) do
+        if require("edgeweir.ja3").valid(digest) then into[digest] = (into[digest] or 0) + count(n) end
+      end
+      bucket.top_ja3 = into
+    end
     merge_dimensions(bucket, record)
   end
   -- Rule counters only where a rule matched; the Top-K summaries always.
-  local limits = { waf_rules = _M.MAX_WAF_RULES, logged_rules = _M.MAX_LOGGED_RULES }
+  local limits = { top_ja3 = _M.MAX_TOP_DIMENSIONS, waf_rules = _M.MAX_WAF_RULES, logged_rules = _M.MAX_LOGGED_RULES }
   for _, bucket in ipairs(list) do
-    for _, field in ipairs({"top_urls", "top_ips", "waf_rules", "logged_rules"}) do
+    for _, field in ipairs({"top_urls", "top_ips", "top_ja3", "waf_rules", "logged_rules"}) do
       if not limits[field] or bucket[field] then
         local limit = limits[field] or 50
         local sorted = {}; for value,count in pairs(bucket[field] or {}) do sorted[#sorted+1] = {value=value,count=count} end

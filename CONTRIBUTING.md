@@ -33,6 +33,7 @@
 | `make test` | `go test ./...`，单元测试和进程内集成测试 |
 | `make test-race` | 带 race detector 跑测试 |
 | `make lua-test` | 在 OpenResty 镜像里用 `resty` 跑 Lua 单元测试 |
+| `make e2e-rule-replay CORE_DIR=../edgeweir` | 用控制面共享样本逐阶段对照试算与真实节点，需要已构建的 `bin/edgeweir-node` |
 | `make docker` | 构建节点容器镜像；设置 `IPINFO_TOKEN` 时以 BuildKit secret 下载并内置 IPinfo Lite（按 UTC 日期缓存，每天最多下载一次；IPinfo 限制每日下载次数），不设置或下载失败时不含 GeoIP 数据 |
 | `make e2e` | 容器冒烟测试（假控制面 + 节点 + 源站） |
 | `make proto` | 从 proto git tag 重新生成 Go 代码 |
@@ -87,6 +88,7 @@ feat(proto): bump contract to proto/v0.1.1
 1. 从上游的发布页确认新版本，下载源码包与签名，改 `sources.lock` 里的版本、URL 与 SHA-256；签名密钥变化时把新公钥导出到 `keys/`（`gpg --armor --export-options export-minimal --export <指纹>`）并改指纹，指纹要能在上游的官方文档里核对。
 2. 把 `epoch` 改成当天 0 点（UTC）的时间戳。包版本是 OpenResty 的版本加 `nfpm/edgeweir-openresty.yaml` 的 `release`（两个包共用）：OpenResty 升级时 `release` 回到 1，并改 `.goreleaser.yaml` 里 edgeweir-node 包依赖的最低版本；OpenResty 不变而包内容变化（其他组件升级、补丁、构建参数、打包）时 `release` 加一。
 3. `make openresty-packages ARCH=arm64`（或 amd64）：构建会校验签名与许可证、检查链接与导出的符号，并用 `nginx -t` 加载 ModSecurity 与 CRS。再跑 `make e2e`。
+4. CRS 变更时对照打包的 setup、规则、链式条件和数据文件，复核分类和受保护 ID，与控制面同步目录版本、能力及摘要。运行 `python3 packaging/openresty/test/waf-catalog.py "$CRS"` 从已验证的安装目录生成 Go 和 Lua 元数据。对比各分类 PL1–4 增量和保护清单后再接受差异。原生回归在隔离网络中运行，设置 `NG`、`MOD`、`CRS` 为 nginx、动态模块和 CRS 的绝对路径，`EDGEWEIR_WAF_DIR` 为独占的空目录。先用 `go test ./internal/render -run TestWAFCategoryFixture -count=1` 生成配置，再在只启用回环的 Linux 网络命名空间内执行 `python3 test/e2e/waf-categories.py`。
 4. 可复现检查：`docker buildx build --no-cache` 重新构建一次 `packaging/openresty/Dockerfile` 的 `packages` 目标，`tree.sha256` 与包的 SHA-256 应当不变。
 
 `Dockerfile` 与 `packaging/openresty/Dockerfile` 中 `# BEGIN openresty-build` 与 `# END openresty-build` 之间的阶段必须相同（`go test ./cmd/...` 检查）。
@@ -117,6 +119,14 @@ make proto-check PROTO_INPUT='https://github.com/marvinli001/edgeweir.git#tag=<t
 - golden 文件（例如 `internal/render/testdata` 里的 `nginx.conf`）用 `go test ./internal/render -update` 重新生成，并在 diff 里逐行检查变化。
 - `internal/configir/testdata/content_hash_vector.json` 是与控制面共享的内容哈希测试向量。除非控制面同步做了对应修改，否则不能改动。
 - 不要跳过或削弱测试来让 CI 通过。
+
+### 自定义规则试算对照
+
+在 Linux 隔离环境中，准备已安装工作区依赖的控制面快照（含 `packages/rule-engine/test/replay-vectors.json` 和 `simulatePipeline`）。使用控制面要求的 Node.js 版本。先运行 `make build` 和 `make lua-test`，再运行 `make e2e-rule-replay CORE_DIR=/path/to/edgeweir`。只用合成数据，无需注册节点、访问控制台或提供密钥。
+
+对照程序先检查 `test/lua/expression-vectors.json` 与控制面的二值向量一致。线上请求缺少某个头时，节点按空串比较。试算时样本缺失、未采集、截断或遮罩的值均为未知，只有明确记录的空串才能确定等于空串。历史 CRS 命中来自日志，试算不运行 ModSecurity。
+
+控制面编译样本规则，节点在无外网的临时容器里从这份配置启动。试算前后比较修订、封禁、限速桶、缓存和源站计数。随后独立发出一条合成请求，将实际求值顺序、规则 ID、动作和匹配结果与试算对照。样本的编码路径在改写前已规范化，重复参数取首值，站点写入的请求头对后续全局规则可见。全局拦截返回 451，站点放行不执行，响应规则仍写入 `X-Result: denied`。最后以另一条请求确认源站可达。观测代码只加载到测试容器，容器退出后清除样本。
 
 ## 不可违反的原则
 

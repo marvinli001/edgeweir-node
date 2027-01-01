@@ -44,6 +44,7 @@ const (
 	// events.
 	DictChallenge = "edgeweir_challenge"
 	DictCC        = "edgeweir_cc"
+	DictDefense   = "edgeweir_defense"
 	// DictTags is the Cache-Tag index (lua/edgeweir/cachetags.lua): the
 	// tags and key epoch of cached objects, for purges by tag.
 	DictTags = "edgeweir_tags"
@@ -70,7 +71,7 @@ const (
 // nginx keeps all shared memory zones in one
 // namespace, so a cache zone (proxy_cache_path keys_zone) named like one
 // of them would fail `nginx -t`: Build skips such zones.
-var SharedDicts = []string{DictSites, DictMeta, DictStats, DictPurge, DictHealth, DictPolicyLogs, DictTopStats, DictLogs, DictBans, DictChallenge, DictCC, DictTags, DictPurgeRate, DictAuth, DictBots, DictTap}
+var SharedDicts = []string{DictSites, DictMeta, DictStats, DictPurge, DictHealth, DictPolicyLogs, DictTopStats, DictLogs, DictBans, DictChallenge, DictCC, DictDefense, DictTags, DictPurgeRate, DictAuth, DictBots, DictTap}
 
 // reservedZoneName reports whether a cache zone name collides with one of
 // the data plane's shared dicts.
@@ -201,6 +202,9 @@ type CacheZone struct {
 
 // Site is a routable site.
 type Site struct {
+	CollectJA3      bool        `json:"collect_ja3,omitempty"`
+	LogJA3          bool        `json:"log_ja3,omitempty"`
+	AggregateJA3    bool        `json:"aggregate_ja3,omitempty"`
 	LogSampleRate   uint32      `json:"log_sample_rate"`
 	ID              string      `json:"id"`
 	Name            string      `json:"name,omitempty"`
@@ -280,7 +284,8 @@ type Site struct {
 	BulkRedirects []BulkRedirect `json:"bulk_redirects,omitempty"`
 	// Ports are the listener ports the site is served on (nil: every
 	// listener; feature edge-ports-v1).
-	Ports []uint32 `json:"ports,omitempty"`
+	Ports          []uint32               `json:"ports,omitempty"`
+	StreamPolicies []*nodev1.StreamPolicy `json:"stream_policies,omitempty"`
 	// Settings of proto v0.24.0 (feature site-content-v1). Tries is how
 	// many origins a request tries (OriginPool.tries, default 3);
 	// NoStatusRetry stops retrying after 502, 503 and 504 responses.
@@ -417,7 +422,7 @@ type HTTPChallenge struct {
 
 // SupportedFeatures are the features of this agent version, announced in
 // NodeInfo.supported_features (the node's files add Options.ExtraFeatures).
-var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", "stats-sequence-v1", "stats-watermark-v1", "access-logs-v1", "bans-v1", "challenge-v1", "ja4-v1", FeatureErrorPages, FeatureSessionAffinity, FeatureActiveHealth, FeaturePurgeTag, FeaturePrefetch, FeatureRulesV2, FeatureProbeHealth, FeatureL4, FeatureRuleLog, FeatureTLSPendingDomains, FeatureOriginHTTP2, FeatureRulesV3, FeatureEdgePorts, FeatureClientIP, FeatureL4V2, FeatureSiteContent, FeatureCacheZone, FeatureDomainsV2, FeatureUnknownHost, FeatureMultiCertificate, FeatureClientCert, FeatureCertificateIsolation, FeatureAccessAuth, FeatureAuthIdentityHeaders, FeatureEncodedPaths, FeatureAccessControl, FeatureWAFV2, FeatureRulesBody, FeatureChallengeV2, FeatureAccessLogsV2, FeatureStatsDims, FeatureOriginMTLS, FeatureOriginCA, FeatureOriginStats, FeatureOriginCARotation, FeatureActiveHealthGRPC, FeatureConnLimit, FeatureGreylist, FeatureDevelopmentMode, FeatureChallengeV3, FeatureAICrawlers, FeatureTieredCache, FeatureAPISecurity}
+var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", "stats-sequence-v1", "stats-watermark-v1", "access-logs-v1", "bans-v1", "challenge-v1", "ja4-v1", FeatureErrorPages, FeatureSessionAffinity, FeatureActiveHealth, FeaturePurgeTag, FeaturePrefetch, FeatureRulesV2, FeatureProbeHealth, FeatureL4, FeatureL4Access, FeatureL4BandwidthTCP, FeatureL4BandwidthUDP, FeatureRuleLog, FeatureTLSPendingDomains, FeatureOriginHTTP2, FeatureRulesV3, FeatureEdgePorts, FeatureClientIP, FeatureL4V2, FeatureSiteContent, FeatureCacheZone, FeatureDomainsV2, FeatureUnknownHost, FeatureMultiCertificate, FeatureClientCert, FeatureCertificateIsolation, FeatureAccessAuth, FeatureAuthIdentityHeaders, FeatureEncodedPaths, FeatureAccessControl, FeatureWAFV2, FeatureRulesBody, FeatureChallengeV2, FeatureAccessLogsV2, FeatureStatsDims, FeatureOriginMTLS, FeatureOriginCA, FeatureOriginStats, FeatureOriginCARotation, FeatureActiveHealthGRPC, FeatureConnLimit, FeatureGreylist, FeatureDevelopmentMode, FeatureChallengeV3, FeatureAICrawlers, FeatureTieredCache, FeatureAPISecurity, FeatureStreamPolicies}
 
 // FeatureActiveHealthGRPC (proto v1.6.0): ActiveHealthCheck.type GRPC,
 // grpc.health.v1 probes. FeatureOriginProxyProtocol (proto v1.6.0):
@@ -427,6 +432,7 @@ var SupportedFeatures = []string{"tls-v1", "http01-v1", "http3-v1", "rules-v1", 
 // directive passes (Options.ExtraFeatures).
 const (
 	FeatureActiveHealthGRPC    = "active-health-grpc-v1"
+	FeatureOBS                 = "origin-obs-v1"
 	FeatureOriginProxyProtocol = "origin-proxy-protocol-v1"
 )
 
@@ -563,7 +569,8 @@ type Origin struct {
 	SNI        string `json:"sni,omitempty"`
 	// S3 signs requests with AWS Signature V4; the keys are filled in by
 	// the agent from GetOriginCredentials, never from the configuration.
-	S3 *S3Auth `json:"s3,omitempty"`
+	OBS *OBSAuth `json:"obs,omitempty"`
+	S3  *S3Auth  `json:"s3,omitempty"`
 	// Forbidden marks an origin whose IP literal is a special-purpose
 	// address outside the origin allow list: the data plane never connects
 	// to it (requests that only have such origins fail with 502).
@@ -647,11 +654,14 @@ func (p *Plan) CredentialRefs() map[string]uint64 {
 			}
 		}
 		for _, o := range s.Origins {
+			if o.OBS != nil {
+				refs[o.OBS.CredentialID] = o.OBS.CredentialVersion
+			}
 			if o.S3 != nil {
 				refs[o.S3.CredentialID] = o.S3.CredentialVersion
 			}
 		}
-		if s.Protection != nil && s.Protection.Interactive != nil {
+		if s.Protection != nil && s.Protection.Interactive != nil && s.Protection.Interactive.CredentialID != "" {
 			refs[s.Protection.Interactive.CredentialID] = s.Protection.Interactive.CredentialVersion
 		}
 	}
@@ -813,7 +823,11 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		if protections[id], err = buildProtection(s.GetProtection()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
 		}
-		if wafs[id], err = buildWAF(id, s.GetWaf()); err != nil {
+		if p := protections[id]; p != nil && p.Interactive != nil && p.Interactive.Kind == "builtin" &&
+			!slices.Contains(c.GetRequiredFeatures(), FeatureChallengeV4) {
+			return nil, fmt.Errorf("%w: site %q needs %s", ErrRejected, id, FeatureChallengeV4)
+		}
+		if wafs[id], err = buildWAF(id, s.GetWaf(), c.GetRequiredFeatures()); err != nil {
 			return nil, fmt.Errorf("site %q: %w", id, err)
 		}
 		if pages[id], err = buildErrorPages(s.GetErrorPages()); err != nil {
@@ -989,6 +1003,9 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		}
 		pool := s.GetOriginPool()
 		site := Site{
+			CollectJA3:      s.GetCollectJa3(),
+			LogJA3:          s.GetLogJa3(),
+			AggregateJA3:    s.GetAggregateJa3(),
 			LogSampleRate:   s.GetLogSampleRate(),
 			ID:              id,
 			Name:            s.GetName(),
@@ -1082,7 +1099,13 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		// Origins are checked before domains so that a site skipped for
 		// lack of origins never claims domains.
 		for _, o := range s.GetOriginPool().GetOrigins() {
+			if o.GetObs() != nil && (!slices.Contains(c.GetRequiredFeatures(), FeatureOBS) || pool.GetSkipTlsVerify() || pool.GetClientCertificateId() != "" || pool.GetTlsTrust() == nodev1.OriginTlsTrust_ORIGIN_TLS_TRUST_ORIGIN_CA || pool.GetGrpc()) {
+				return nil, fmt.Errorf("%w: unsafe OBS pool", ErrRejected)
+			}
 			origin, err := buildOrigin(o)
+			if err != nil && o.GetObs() != nil {
+				return nil, fmt.Errorf("%w: invalid OBS origin", ErrRejected)
+			}
 			if err != nil {
 				warn("site %s: origin %q skipped: %v", id, o.GetId(), err)
 				continue
@@ -1162,6 +1185,12 @@ func Build(c *nodev1.NodeConfig, opts Options) (*Plan, error) {
 		}
 		if err := requireModules(&site, opts.ExtraFeatures); err != nil {
 			return nil, err
+		}
+		if len(pool.GetStreamPolicies()) > 0 {
+			if !slices.Contains(c.GetRequiredFeatures(), FeatureStreamPolicies) || !validStreams(s, &site, p.PlatformRules) {
+				return nil, fmt.Errorf("%w: site %q invalid %s", ErrRejected, id, FeatureStreamPolicies)
+			}
+			site.StreamPolicies = pool.GetStreamPolicies()
 		}
 		p.Sites = append(p.Sites, site)
 	}
@@ -1416,6 +1445,10 @@ func buildOrigin(o *nodev1.Origin) (Origin, error) {
 	if weight == 0 {
 		weight = 1
 	}
+	obs, err := buildOBS(o)
+	if err != nil {
+		return Origin{}, err
+	}
 	var s3 *S3Auth
 	if a := o.GetS3(); a != nil {
 		switch {
@@ -1444,6 +1477,7 @@ func buildOrigin(o *nodev1.Origin) (Origin, error) {
 		Backup:        o.GetBackup(),
 		HostHeader:    host,
 		SNI:           sni,
+		OBS:           obs,
 		S3:            s3,
 		Group:         o.GetGroup(),
 		ProxyProtocol: pp,
@@ -1573,9 +1607,11 @@ func validHostHeader(h string) bool {
 
 // Credential is an S3 access key pair fetched from the console.
 type Credential struct {
-	Version   uint64
-	AccessKey string
-	SecretKey string
+	Version       uint64
+	AccessKey     string
+	SecretKey     string
+	SecurityToken string
+	OBS           bool
 }
 
 // AttachCredentials fills the S3 keys of every S3 origin from creds (keyed
@@ -1587,9 +1623,19 @@ func (p *Plan) AttachCredentials(creds map[string]Credential) {
 	for _, s := range p.Sites {
 		origins := s.Origins[:0]
 		for _, o := range s.Origins {
+			if o.OBS != nil {
+				c, ok := creds[o.OBS.CredentialID]
+				if !ok || !c.validOBS(o.OBS.CredentialVersion) {
+					p.Warnings = append(p.Warnings, fmt.Sprintf("site %s: OBS credential unavailable", s.ID))
+					continue
+				}
+				auth := *o.OBS
+				auth.AccessKey, auth.SecretKey, auth.SecurityToken = c.AccessKey, c.SecretKey, c.SecurityToken
+				o.OBS = &auth
+			}
 			if o.S3 != nil {
 				c, ok := creds[o.S3.CredentialID]
-				if !ok || c.Version < o.S3.CredentialVersion || c.AccessKey == "" || c.SecretKey == "" {
+				if !ok || c.OBS || c.Version < o.S3.CredentialVersion || c.AccessKey == "" || c.SecretKey == "" {
 					p.Warnings = append(p.Warnings, fmt.Sprintf("site %s: origin %q skipped: S3 credential %s (version %d) unavailable",
 						s.ID, o.ID, o.S3.CredentialID, o.S3.CredentialVersion))
 					continue

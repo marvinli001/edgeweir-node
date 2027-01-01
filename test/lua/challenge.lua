@@ -288,6 +288,7 @@ local function request(opts)
     req = {
       get_method = function() return opts.method or "GET" end,
       read_body = function() end,
+      get_body_data = function() return "form" end,
       get_post_args = function() return opts.args or {} end,
     },
     print = function(...) sent.body = (sent.body or "") .. table.concat({ ... }) end,
@@ -477,7 +478,13 @@ test("captcha alternative and proof-of-work redemption", function()
   challenge.reserved(site)
   eq(sent.status, 303)
   eq(assert(challenge.parse_pass(keys, sent.header["Set-Cookie"]:match("^__ew_pass=([^;]+)"))).level, 4)
-  -- The captcha itself still works once.
+  -- Switching also spent the original nonce.
+  sent = request({ method = "POST", var = post, args = { t = token, a = "k7pxq", r = "/" } })
+  challenge.reserved(site)
+  eq(sent.header["X-Edgeweir-Challenge-State"], "used")
+  sent = request({ var = var })
+  challenge.respond(site, "captcha", 4)
+  token = sent.body:match('name="t" value="([^"]+)"')
   sent = request({ method = "POST", var = post, args = { t = token, a = "k7pxq", r = "/" } })
   challenge.reserved(site)
   eq(sent.status, 303)
@@ -545,18 +552,20 @@ test("failed answers count per site and client network and ban at the threshold"
     return sent
   end
   local d = ngx.shared.edgeweir_challenge
-  -- A wrong answer, an invalid token and a used token each count.
+  -- Only confirmed wrong answers count.
   post("198.51.100.7", { t = token_for("198.51.100.7"), a = "00", r = "/" })
   eq(d:get("f|site-f|198.51.100.7"), 1, "wrong answer")
   post("198.51.100.7", { t = "nonsense", a = "00", r = "/" })
-  eq(d:get("f|site-f|198.51.100.7"), 2, "invalid token")
+  eq(d:get("f|site-f|198.51.100.7"), 1, "invalid token")
   eq(bans.match("site-f", "198.51.100.7"), nil, "below the threshold")
   local token = token_for("198.51.100.7")
   local sent = post("198.51.100.7", { t = token, a = challenge.sha256_hex(token), r = "/" })
   eq(sent.status, 303); assert(sent.header["Set-Cookie"], "a right answer passes and does not count")
-  eq(d:get("f|site-f|198.51.100.7"), 2)
+  eq(d:get("f|site-f|198.51.100.7"), 1)
   post("198.51.100.7", { t = token, a = challenge.sha256_hex(token), r = "/" })
-  eq(d:get("f|site-f|198.51.100.7"), nil, "the used token was the third failure: the count starts over")
+  eq(d:get("f|site-f|198.51.100.7"), 1, "replay")
+  for _=1,2 do post("198.51.100.7", { t = token_for("198.51.100.7"), a = "00" }) end
+  eq(d:get("f|site-f|198.51.100.7"), nil, "third wrong answer resets the count")
   eq(bans.match("site-f", "198.51.100.7"), "a", "banned at site scope")
   eq(bans.match("other", "198.51.100.7"), nil)
   local list = bans.drain()
@@ -564,15 +573,15 @@ test("failed answers count per site and client network and ban at the threshold"
   eq(list[1].reason, "challenge_failures"); eq(list[1].metric, "challenge_failures"); eq(list[1].observed, 3)
   eq(list[1].threshold, 3); eq(list[1].window_seconds, 600); eq(list[1].expires_at - list[1].created_at, 900)
   -- IPv6 clients count by their /64.
-  post("2001:db8:1:2::1", { t = "x", r = "/" })
-  post("2001:db8:1:2::99", { t = "x", r = "/" })
+  post("2001:db8:1:2::1", { t = token_for("2001:db8:1:2::1"), a = "00", r = "/" })
+  post("2001:db8:1:2::99", { t = token_for("2001:db8:1:2::99"), a = "00", r = "/" })
   eq(d:get("f|site-f|2001:db8:1:2::/64"), 2)
   -- Exempt clients (platform and site allow lists, trusted proxies, the
   -- local listeners) and sites without a threshold do not count.
-  post("198.51.100.8", { t = "x", r = "/" }, true)
+  post("198.51.100.8", { t = token_for("198.51.100.8"), a = "00", r = "/" }, true)
   eq(d:get("f|site-f|198.51.100.8"), nil, "uncounted")
   site.protection.failure_threshold = 0
-  post("198.51.100.9", { t = "x", r = "/" })
+  post("198.51.100.9", { t = token_for("198.51.100.9"), a = "00", r = "/" })
   eq(d:get("f|site-f|198.51.100.9"), nil, "off")
   eq(d:ttl("f|site-f|2001:db8:1:2::/64") <= 600, true, "the window runs from the first failure")
 end)
@@ -737,6 +746,12 @@ test("provider answers: the agent's pass, fail and unavailable (the built-in cap
   -- fail: the provider page again with an error, counted as a failure.
   challenge.ask_agent = function() return "fail", "timeout-or-duplicate" end
   token = provider_token()
+  sent = request({ method = "POST", var = post, args = { t = token, p_token = "old", r = "/" } })
+  challenge.reserved(site)
+  eq(sent.header["X-Edgeweir-Challenge-State"], "expired")
+  eq(outcomes["turnstile:failed"], nil)
+  challenge.ask_agent = function() return "fail", "wrong_answer" end
+  token = provider_token()
   sent = request({ method = "POST", var = post, args = { t = token, p_token = "bad", r = "/" } })
   challenge.reserved(site)
   eq(sent.header["X-Edgeweir-Challenge-Provider"], "turnstile")
@@ -774,6 +789,67 @@ test("provider answers: the agent's pass, fail and unavailable (the built-in cap
   eq(sent.header["X-Edgeweir-Challenge-Provider"], nil)
   challenge.ask_agent = real_ask
   topstats.outcome = real_outcome
+end)
+
+test("local puzzles bind the host and policy and refuse service faults without penalties", function()
+  local keys = install("a", { a = SECRET_A })
+  count_outcomes()
+  local mode = {kind="builtin", builtin_kind="rotate", alternative="image"}
+  local site = {id="local", protection={interactive=mode, failure_threshold=2, failure_ban_seconds=60}}
+  local var = {host="a.test", http_host="a.test", scheme="https", remote_addr="192.0.2.6",
+    request_uri="/start", http_user_agent=BROWSER}
+  local issue, verdict = "issued", "pass"
+  challenge.ask_agent = function(body, local_mode)
+    assert(local_mode and #body.binding==64 and body.kind=="rotate")
+    if body.sealed then return verdict end
+    return issue,nil,{image="AA==", sealed="opaque"}
+  end
+  local function page()
+    local sent = request({var=var})
+    challenge.respond(site,"captcha",4)
+    return sent.body:match('name="t" value="([^"]+)"'), sent
+  end
+  local function post(token)
+    var.uri = challenge.VERIFY
+    local sent = request({method="POST",var=var,args={t=token,a="20",r="/start"}})
+    challenge.reserved(site)
+    return sent
+  end
+  local token = page()
+  local f = assert(challenge.parse_token(keys,token))
+  eq(f.exp-f.iat,120)
+  eq(f.level,4)
+  var.host="b.test"
+  eq(post(token).header["X-Edgeweir-Challenge-State"],"expired")
+  var.host="a.test"
+  mode.builtin_kind="slider"
+  eq(post(token).header["X-Edgeweir-Challenge-State"],"expired")
+  mode.builtin_kind="rotate"
+  challenge.clock=function() return NOW+120 end
+  eq(post(token).header["X-Edgeweir-Challenge-State"],"expired")
+  challenge.clock=function() return NOW end
+  for _, state in ipairs({"error","unsupported","overload"}) do
+    verdict=state
+    eq(post(page()).header["X-Edgeweir-Challenge-State"],state)
+  end
+  verdict="pass"
+  token=page()
+  eq(post(token).status,303)
+  eq(post(token).header["X-Edgeweir-Challenge-State"],"used")
+  eq(dict:get("f|local|192.0.2.6"),nil)
+  eq(dict:get("mf|local|192.0.2.6"),nil)
+  verdict="wrong_answer"
+  post(page())
+  eq(dict:get("f|local|192.0.2.6"),1)
+  eq(outcomes["rotate:failed"],1)
+  issue="overload"
+  mode.alternative="pow_high"
+  local fallback=assert(challenge.parse_token(keys,page()))
+  eq(fallback.level,4)
+  eq(fallback.type,"pow")
+  eq(outcomes["rotate:fallback"],1)
+  challenge.ask_agent=real_ask
+  topstats.outcome=real_outcome
 end)
 
 print(string.format("\n%d passed, %d failed", passed, failed))

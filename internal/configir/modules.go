@@ -12,9 +12,11 @@ import (
 // binary, not on this agent version: the agent detects them at startup and
 // passes them as Options.ExtraFeatures.
 const (
-	FeatureBrotli      = "brotli-v1"
-	FeatureZstd        = "zstd-v1"
-	FeatureModSecurity = "modsecurity-v1"
+	FeatureBrotli        = "brotli-v1"
+	FeatureZstd          = "zstd-v1"
+	FeatureModSecurity   = "modsecurity-v1"
+	FeatureWAFCategories = "waf-categories-crs-4-29-0-v1"
+	FeatureWAFObserve    = "waf-observe-crs-4-29-0-v1"
 )
 
 // Compression levels (TlsOptions.brotli_level, zstd_level): 0 takes the
@@ -61,10 +63,12 @@ type WAF struct {
 	// Exclusions by path or target in the site's order (proto v0.29.0,
 	// feature waf-v2).
 	Exclusions []WAFExclusion `json:"exclusions,omitempty"`
+	// Categories are installed atomically with the rules, never via the site table.
+	Categories map[string]string `json:"-"`
 }
 
 // buildWAF validates a site's SiteWaf; nil means CRS off.
-func buildWAF(siteID string, w *nodev1.SiteWaf) (*WAF, error) {
+func buildWAF(siteID string, w *nodev1.SiteWaf, required []string) (*WAF, error) {
 	if w == nil {
 		return nil, nil
 	}
@@ -88,11 +92,38 @@ func buildWAF(siteID string, w *nodev1.SiteWaf) (*WAF, error) {
 		return nil, fmt.Errorf("%w: %d excluded CRS rules (at most %d)", ErrRejected, len(out.ExcludedRuleIDs), MaxWAFExcludedRuleIDs)
 	}
 	for i, id := range out.ExcludedRuleIDs {
-		if id < MinWAFRuleID || id > MaxWAFRuleID {
-			return nil, fmt.Errorf("%w: excluded CRS rule id %d out of range (%d-%d)", ErrRejected, id, MinWAFRuleID, MaxWAFRuleID)
+		if !ValidWAFExclusionID(id) {
+			return nil, fmt.Errorf("%w: invalid or protected CRS rule id %d", ErrRejected, id)
 		}
 		if i > 0 && id <= out.ExcludedRuleIDs[i-1] {
 			return nil, fmt.Errorf("%w: excluded CRS rule ids must be sorted and unique", ErrRejected)
+		}
+	}
+	if policy := w.GetCategoryPolicy(); policy != nil {
+		if policy.CatalogVersion != WAFCatalogVersion {
+			return nil, fmt.Errorf("%w: unsupported WAF catalog, require %s", ErrRejected, WAFCatalogVersion)
+		}
+		// Older decoders ignore field 7 and must reject the required features.
+		if len(policy.Overrides) > 0 && (!slices.Contains(required, FeatureModSecurity) || !slices.Contains(required, FeatureWAFCategories)) {
+			return nil, fmt.Errorf("%w: missing required WAF category features", ErrRejected)
+		}
+		var last string
+		for _, override := range policy.Overrides {
+			category, mode := override.GetCategory(), override.GetMode()
+			if category <= last || !slices.Contains(WAFCategories, category) {
+				return nil, fmt.Errorf("%w: WAF categories must be known, sorted and unique", ErrRejected)
+			}
+			if mode != "standard" && mode != "strict" && mode != "observe" {
+				return nil, fmt.Errorf("%w: unsupported WAF mode for %s", ErrRejected, category)
+			}
+			if mode == "observe" && !slices.Contains(required, FeatureWAFObserve) {
+				return nil, fmt.Errorf("%w: missing required feature %s", ErrRejected, FeatureWAFObserve)
+			}
+			if out.Categories == nil {
+				out.Categories = make(map[string]string)
+			}
+			out.Categories[category] = mode
+			last = category
 		}
 	}
 	var err error

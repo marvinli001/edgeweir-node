@@ -287,6 +287,7 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 		tokenFile     = fs.String("token-file", "", "read the single-use enrollment token from this file (surrounding whitespace is ignored)")
 		caSHA256      = fs.String("ca-sha256", "", "SHA-256 of the console's internal CA certificate (DER, hex) from the install command (required)")
 		serverName    = fs.String("server-name", "", "TLS server name to verify (default: host of --server)")
+		luaDir        = fs.String("lua-dir", defaultLuaDir, "installed directory containing edgeweir/*.lua (same as run)")
 		stateDir      = fs.String("state-dir", defaultStateDir, "state directory for the node identity")
 		force         = fs.Bool("force", false, "replace an existing identity (re-enroll)")
 		ifNotEnrolled = fs.Bool("if-not-enrolled", false, "succeed without a token when the node is already enrolled with the console of --ca-sha256 (exit 11 when enrolled with another one)")
@@ -350,12 +351,22 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 	// Best effort: report the OpenResty version with the enrollment.
 	engineVersion := ""
 	vctx, vcancel := context.WithTimeout(ctx, 3*time.Second)
-	if v, err := engine.New(engine.Config{Bin: envOr("EDGEWEIR_NGINX_BIN", defaultNginxBin())}).Version(vctx); err == nil {
+	bin := envOr("EDGEWEIR_NGINX_BIN", defaultNginxBin())
+	if v, err := engine.New(engine.Config{Bin: bin}).Version(vctx); err == nil {
 		engineVersion = v
 	}
 	vcancel()
+	info := hostinfo.Collect(engineVersion)
+	info.SupportedFeatures = append(info.SupportedFeatures, agent.InstalledFeatures(*luaDir)...)
+	if engineVersion != "" {
+		features, err := enrollmentFeatures(ctx, bin, *luaDir, log)
+		if err != nil {
+			log.Warn("cannot probe enrollment features", "err", err)
+		}
+		info.SupportedFeatures = append(info.SupportedFeatures, features...)
+	}
 	id, err := enroll.Run(ctx, enroll.Options{
-		Info:       hostinfo.Collect(engineVersion),
+		Info:       info,
 		ServerURL:  *server,
 		Token:      tok,
 		CASHA256:   *caSHA256,
@@ -380,6 +391,42 @@ func cmdEnroll(args []string, stdout, stderr io.Writer) int {
 		notAfter = loaded.Certificate.NotAfter
 	}
 	return result(enroll.Succeeded(id, notAfter))
+}
+
+func configureCRS(params *render.Params, bin, module, crsDir string) {
+	switch module {
+	case "off":
+	case "auto":
+		params.ModSecurityModule = engine.DefaultModSecurityModule(bin)
+	default:
+		params.ModSecurityModule, _ = filepath.Abs(module)
+	}
+	params.CRSDir, _ = filepath.Abs(crsDir)
+	if m := filepath.Join(filepath.Dir(params.CRSDir), "modsecurity", "unicode.mapping"); fileExists(m) {
+		params.ModSecurityUnicodeMap = m
+	}
+}
+
+// Keep the enrollment probe independent of an existing agent's prefix.
+func enrollmentFeatures(ctx context.Context, bin, luaDir string, log *slog.Logger) ([]string, error) {
+	prefix, err := os.MkdirTemp("", "ew-enroll-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(prefix)
+	for _, sub := range []string{"logs", "conf"} {
+		if err := os.Mkdir(filepath.Join(prefix, sub), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	dir, err := filepath.Abs(luaDir)
+	if err != nil {
+		return nil, err
+	}
+	eng := engine.New(engine.Config{Bin: bin, Prefix: prefix})
+	p := render.Params{Prefix: prefix, LuaDir: dir}
+	configureCRS(&p, bin, envOr("EDGEWEIR_MODSECURITY_MODULE", "auto"), envOr("EDGEWEIR_CRS_DIR", render.DefaultCRSDir))
+	return agent.ProbePolicyFeatures(ctx, eng, p, log), nil
 }
 
 // cmdProbe runs a regional probe: it enrolls with a one-time probe token on
@@ -813,17 +860,7 @@ func cmdRunMode(args []string, stderr io.Writer, supervised bool) int {
 
 		WorkerShutdownTimeout: resources.shutdown,
 	}
-	switch *modsecModule {
-	case "off":
-	case "auto":
-		params.ModSecurityModule = engine.DefaultModSecurityModule(*nginxBin)
-	default:
-		params.ModSecurityModule = abs(*modsecModule)
-	}
-	params.CRSDir = abs(*crsDir)
-	if m := filepath.Join(filepath.Dir(params.CRSDir), "modsecurity", "unicode.mapping"); fileExists(m) {
-		params.ModSecurityUnicodeMap = m
-	}
+	configureCRS(&params, *nginxBin, *modsecModule, *crsDir)
 	if *noVerifySock != "" {
 		params.OriginSocketNoVerify = abs(*noVerifySock)
 	}

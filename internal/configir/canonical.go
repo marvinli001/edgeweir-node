@@ -172,6 +172,9 @@ func CanonicalizeSite(s *nodev1.Site) {
 		s.Tls.ZstdTypes = slices.Compact(s.Tls.ZstdTypes)
 	}
 	if s.Waf != nil {
+		slices.SortStableFunc(s.Waf.GetCategoryPolicy().GetOverrides(), func(a, b *nodev1.WafCategoryOverride) int {
+			return cmp.Compare(a.GetCategory(), b.GetCategory())
+		})
 		slices.Sort(s.Waf.ExcludedRuleIds)
 		s.Waf.ExcludedRuleIds = slices.Compact(s.Waf.ExcludedRuleIds)
 		// Exclusions keep the site's order; their lists are sets.
@@ -198,6 +201,10 @@ func CanonicalizeSite(s *nodev1.Site) {
 			cmp.Compare(a.GetMatch(), b.GetMatch()))
 	})
 	if p := s.GetOriginPool(); p != nil {
+		for _, stream := range p.GetStreamPolicies() {
+			slices.Sort(stream.Methods)
+			stream.Methods = slices.Compact(stream.Methods)
+		}
 		slices.SortStableFunc(p.Origins, func(a, b *nodev1.Origin) int {
 			return cmp.Compare(a.GetId(), b.GetId())
 		})

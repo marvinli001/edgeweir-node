@@ -209,3 +209,39 @@ func TestSharedExpressionVectors(t *testing.T) {
 		}
 	}
 }
+
+func TestJA3DemandAndRollback(t *testing.T) {
+	c := vectorConfig()
+	s := c.Sites[0]
+	s.CollectJa3, s.AggregateJa3 = true, true
+	p, err := Build(c, Options{})
+	if err != nil || !p.Sites[0].AggregateJA3 || p.Sites[0].LogJA3 {
+		t.Fatalf("optional observation: %v %v", p, err)
+	}
+	s.AggregateJa3 = false
+	s.Rules = []*nodev1.EdgeRule{{
+		Id: "fp", Phase: "ratelimit",
+		Expression: &nodev1.RuleExpression{Op: "eq", Field: "tls.ja3", ValueType: "string", Value: "ada70206e40642a3e4461f35503241d5"},
+		Action:     &nodev1.RuleAction{Kind: "rate_limit", Key: "tls.ja3", WindowSeconds: 10, Limit: 3, StatusCode: 429},
+	}}
+	opts := Options{ExtraFeatures: []string{FeatureJA3}}
+	if _, err := Build(c, opts); err == nil {
+		t.Fatal("accepted rule without required feature")
+	}
+	c.RequiredFeatures = append(c.RequiredFeatures, FeatureJA3)
+	if _, err := Build(c, Options{}); err == nil {
+		t.Fatal("accepted rule on unsupported engine")
+	}
+	p, err = Build(c, opts)
+	if err != nil || !p.Sites[0].CollectJA3 || p.Sites[0].LogJA3 {
+		t.Fatalf("rules only: %v %v", p, err)
+	}
+	s.CollectJa3 = false
+	if _, err := Build(c, opts); err == nil {
+		t.Fatal("accepted rule without collection")
+	}
+	s.Rules, c.RequiredFeatures = nil, nil
+	if _, err := Build(c, Options{}); err != nil {
+		t.Fatal(err)
+	}
+}

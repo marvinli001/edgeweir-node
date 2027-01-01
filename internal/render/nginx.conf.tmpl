@@ -433,6 +433,15 @@ http {
         location @edgeweir_origin_noretry {
 {{- template "origin_proxy" (originProxy $ . false) }}
         }
+{{- if ne .Protocol "grpc" }}
+{{- $layer := . }}
+{{- range $.StreamModes }}
+
+        location @edgeweir_origin_{{ . }} {
+{{- template "origin_proxy" (originProxy ($.Streaming .) $layer false) }}
+        }
+{{- end }}
+{{- end }}
 
         location @edgeweir_error {
             content_by_lua_block { require("edgeweir.origin").error_page() }
@@ -796,6 +805,11 @@ http {
         # edgeweir.router sends their requests here at the end of its access
         # phase, before the cache lookup, so cache hits are inspected too.
         location @edgeweir_waf_{{ . }} {
+{{- if $.StreamModes }}
+            # Native intervention errors include matched body values even
+            # with nolog. Keep rule IDs and verdicts in the stats handler.
+            error_log stderr crit;
+{{- end }}
             modsecurity on;
 {{- if . }}
             modsecurity_rules 'SecRequestBodyLimit {{ . }}';
@@ -829,6 +843,27 @@ http {
             body_filter_by_lua_block { require("edgeweir.router").body_filter() }
             log_by_lua_block { require("edgeweir.stats").log() }
         }
+{{- end }}
+
+{{- $server := . }}
+{{- range $.StreamModes }}
+{{- $mode := . }}
+{{- if or (eq . "upload") (eq . "duplex") }}
+{{- range $.StreamUploads }}
+
+        location @edgeweir_stream_{{ $mode }}_{{ . }} {
+            client_max_body_size {{ . }};
+{{- template "stream_compression" $server }}
+{{ template "stream_edge" ($.Streaming $mode) }}
+        }
+{{- end }}
+{{- else }}
+
+        location @edgeweir_stream_{{ . }} {
+{{- template "stream_compression" $server }}
+{{ template "stream_edge" ($.Streaming .) }}
+        }
+{{- end }}
 {{- end }}
 
         # gRPC requests of sites that proxy gRPC: edgeweir.router hands them
@@ -957,6 +992,8 @@ stream {
     lua_socket_log_errors off;
     init_by_lua_block {
         require("edgeweir.l4").init({
+            geoip_socket = "{{ if .GeoIPServed }}{{ .GeoIPSocket }}{{ end }}",
+            gateway = "unix:{{ .L4Socket }}.hop",
             resolvers = { {{- range $i, $r := .Resolvers }}{{ if $i }}, {{ end }}"{{ $r }}"{{ end -}} },
             ipv6 = {{ .ResolverIPv6 }},
             conf_id = "{{ .ConfID }}",
@@ -998,12 +1035,15 @@ stream {
         ssl_client_hello_by_lua_block { require("edgeweir.l4").client_hello() }
         ssl_certificate_by_lua_block { require("edgeweir.l4").certificate() }
 {{- end }}
-        preread_by_lua_block { require("edgeweir.l4").preread() }
+        preread_by_lua_block { require("edgeweir.l4").preread({{ .Relay }}) }
 {{- if .Relay }}
         # nginx would send the load balancer's address: the relay passes on
         # the client's from the header it received.
         content_by_lua_block { require("edgeweir.l4").relay() }
 {{- else }}
+{{- if .BufferedUDP }}
+        proxy_buffer_size 64k;
+{{- end }}
         proxy_pass edgeweir_l4;
 {{- if .ProxyProtocol }}
         proxy_protocol {{ .ProxyProtocol }};
@@ -1014,8 +1054,40 @@ stream {
 {{- end }}
 }
 {{- end }}
+{{- define "stream_flags" }}
+{{- if or (eq .StreamMode "duplex") (eq .StreamMode "upload") }}
+            proxy_request_buffering off;
+{{- end }}
+{{- if or (eq .StreamMode "duplex") (eq .StreamMode "response") }}
+            proxy_buffering off;
+{{- end }}
+            proxy_next_upstream off;
+            proxy_ignore_client_abort off;
+{{- end }}
+{{- define "stream_compression" }}
+{{- if .Gzip }}
+            gzip off;
+{{- end }}
+{{- if .Brotli }}
+            brotli off;
+{{- end }}
+{{- if .Zstd }}
+            zstd off;
+{{- end }}
+{{- end }}
+{{- define "stream_edge" }}
+            access_by_lua_block { require("edgeweir.router").grpc_access() }
+{{ template "edge_proxy" . }}
+            header_filter_by_lua_block { require("edgeweir.router").header_filter(true) }
+            body_filter_by_lua_block { require("edgeweir.router").body_filter() }
+            log_by_lua_block { require("edgeweir.stats").log(true) }
+{{- end }}
 {{- define "edge_proxy" }}
+{{- if .StreamMode }}
+{{- template "stream_flags" . }}
+{{- else }}
             slice 1m;
+{{- end }}
             proxy_pass http://$edgeweir_origin_layer;
             proxy_http_version 1.1;
             proxy_set_header Connection $edgeweir_connection;
@@ -1062,6 +1134,7 @@ stream {
             # (as long as the longest WebSocket idle timeout a site may set).
             proxy_send_timeout 86400s;
             proxy_read_timeout 86400s;
+{{- if not .StreamMode }}
 
             proxy_cache $edgeweir_cache_zone;
             proxy_cache_key $edgeweir_cache_key$edgeweir_slice_key;
@@ -1074,6 +1147,7 @@ stream {
             # stale-if-error extensions the origin layer sets per rule.
             proxy_cache_background_update on;
             proxy_cache_revalidate on;
+{{- end }}
             proxy_ignore_headers X-Accel-Redirect X-Accel-Limit-Rate X-Accel-Buffering X-Accel-Charset;
             # Never sent to clients (cache hits included): the origin's own
             # request id, Cache-Tag (edgeweir.router puts it back for sites
@@ -1109,6 +1183,8 @@ stream {
             set $edgeweir_upstream_host "";
             set $edgeweir_upstream_uri "";
             set $edgeweir_authorization "";
+            set $edgeweir_date "";
+            set $edgeweir_obs_token "";
             set $edgeweir_amz_date "";
             set $edgeweir_amz_content_sha256 "";
             set $edgeweir_trust_store "{{ if or .Layer.OriginCA .Root.TrustedCA }}ok{{ else }}missing{{ end }}";
@@ -1139,6 +1215,10 @@ stream {
             proxy_set_header Upgrade $http_upgrade;
 {{- end }}
             {{ .P }}_set_header Authorization $edgeweir_authorization;
+            {{ .P }}_set_header Date $edgeweir_date;
+            {{ .P }}_set_header X-Obs-Security-Token $edgeweir_obs_token;
+            {{ .P }}_hide_header X-Obs-Security-Token;
+            {{ .P }}_hide_header Authorization;
             {{ .P }}_set_header X-Amz-Date $edgeweir_amz_date;
             {{ .P }}_set_header X-Amz-Content-Sha256 $edgeweir_amz_content_sha256;
             {{ .P }}_set_header X-Edgeweir-Site "";
@@ -1189,12 +1269,18 @@ stream {
             {{ .P }}_ssl_verify off;
 {{- end }}
             {{ .P }}_connect_timeout 10s;
+{{- if .Root.StreamMode }}
+{{- template "stream_flags" .Root }}
+            proxy_send_timeout 3600s;
+            proxy_read_timeout 3600s;
+{{- else }}
             {{ .P }}_send_timeout 60s;
             {{ .P }}_read_timeout 60s;
             # How many origins a request tries is the length of its candidate
             # list (edgeweir.origin, OriginPool.tries); this is the maximum.
             {{ .P }}_next_upstream error timeout{{ if .StatusRetry }} http_502 http_503 http_504{{ end }};
             {{ .P }}_next_upstream_tries 5;
+{{- end }}
 
             header_filter_by_lua_block { require("edgeweir.origin").header_filter() }
             # Sends the error page header_filter put in place of nginx's own

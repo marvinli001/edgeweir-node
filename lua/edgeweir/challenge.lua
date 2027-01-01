@@ -17,7 +17,8 @@
 --
 -- prefix is the client's /24 (IPv4) or /64 (IPv6) network ("4:a.b.c",
 -- "6:<16 hex digits>"), ua the first 16 hex digits of sha256(User-Agent).
--- The answer of a captcha token is HMAC(key, "a|<nonce>|<ANSWER>") in hex:
+-- Image codes use HMAC(key, "a|<nonce>|<ANSWER>") in hex. Local puzzles
+-- carry an authenticated ciphertext, with a two-minute lifetime:
 -- any node holding the key can check it. Used nonces are kept in
 -- lua_shared_dict edgeweir_challenge until the token expires, so a token
 -- is redeemed once.
@@ -25,8 +26,7 @@
 -- Since proto v0.29.0 (feature challenge-v2, ADR-0040): a site's own title
 -- and hint per language (site.protection.challenge_text, HTML-escaped; an
 -- empty one keeps the built-in text): the title in <title> and the page
--- heading, the hint a paragraph under it. Failed answers at the verify
--- endpoint (a wrong answer, a token that is invalid, expired or used) count
+-- heading, the hint a paragraph under it. Only confirmed wrong answers count
 -- per site and client network (IPv4 address, IPv6 /64) in
 -- edgeweir_challenge for 600 seconds from the first; at the site's
 -- failure_threshold the network is banned at site scope for
@@ -80,6 +80,7 @@ local str = require("resty.string")
 local lrucache = require("resty.lrucache")
 local errorpages = require("edgeweir.errorpages")
 local ipaddr = require("edgeweir.ipaddr")
+local puzzle = require("edgeweir.puzzle")
 local reasons = require("edgeweir.reasons")
 local topstats = require("edgeweir.topstats")
 
@@ -489,9 +490,7 @@ function _M.check_token(f, site_id, prefix, uah, now)
 end
 
 -- consume records a token's nonce until the token expires; false when it
--- was used before. When the store is full even after dropping expired
--- nonces, the token is accepted (it is bound to the client's network and
--- User-Agent, like the pass it buys) and the overflow is counted.
+-- was used before. Fail closed on exhaustion without punishing the client.
 function _M.consume(nonce, exp, now)
   local d = dict()
   local ttl = max(exp - now, 1)
@@ -503,7 +502,7 @@ function _M.consume(nonce, exp, now)
   if ok then return true end
   if err == "exists" then return false end
   d:incr("#nonce_overflow", 1, 0)
-  return true
+  return false, "overload"
 end
 
 -- leading_zero_bits counts the leading zero bits of a byte string.
@@ -755,9 +754,9 @@ function _M.page(o)
   local out = {
     '<!doctype html><html lang="', t.lang, '"><head><meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">',
-    "<title>", custom or t.title, '</title><style nonce="', o.nonce, '">', STYLE, '</style></head><body class="w"><main>',
+    "<title>", custom or t.title, '</title><style nonce="', o.nonce, '">', STYLE, o.puzzle and puzzle.style or "", '</style></head><body class="w"><main>',
     errorpages.BRAND, '<div class="cd"><div class="st"><span class="pl">', t.title, "</span></div>",
-    "<h1>", custom or (o.kind == "captcha" and t.captcha or o.kind == "provider" and t.interactive or t.verify), "</h1>", hint,
+    "<h1>", custom or (o.puzzle and t.interactive or o.kind == "captcha" and t.captcha or o.kind == "provider" and t.interactive or t.verify), "</h1>", hint,
     errorpages.hops(lang, { { "x", (o.kind == "captcha" or o.kind == "provider") and t.needed or t.checking, "held" }, { "", t.ok, "ok" },
       { "n", errorpages.pending(t.waiting) } }),
   }
@@ -765,7 +764,12 @@ function _M.page(o)
     for _, s in ipairs({ ... }) do out[#out + 1] = s end
   end
   local script
-  if o.kind == "provider" then
+  if o.puzzle then
+    if o.error then add('<p class="err" role="alert">', t.failed, "</p>") end
+    add('<form id="puzzle" method="post" action="', _M.VERIFY, '">', hidden("t", o.token), hidden("r", o.ret))
+    script = puzzle.controls(o.puzzle, lang, add)
+    add("</form>")
+  elseif o.kind == "provider" then
     local popup = POPUP[o.provider.kind]
     add('<div class="cap" id="w">')
     if popup then add('<button class="btn" id="b" type="button" hidden>', t.submit, "</button>") end
@@ -908,6 +912,23 @@ function _M.managed_escalate(site, addr, ua)
   return nil
 end
 
+local function native(site)
+  local p = site.protection and site.protection.interactive
+  return type(p) == "table" and p.kind == "builtin" and p or nil
+end
+
+-- Keep the host and policy binding on the fallback image and high PoW too.
+local function policy(site)
+  local p = native(site)
+  if not p then return "" end
+  return "." .. _M.sha256_hex(concat({"v1", ngx.var.host, p.builtin_kind, p.alternative, difficulty(site, true)}, "|"))
+end
+
+local function local_puzzle(f, kid, mode, sealed, answer)
+  local binding = _M.sha256_hex(concat({kid, f.site, mode, f.level, f.prefix, f.ua, f.iat, f.exp, f.nonce}, "|"))
+  return _M.ask_agent({kid = kid, kind = mode, binding = binding, sealed = sealed, answer = answer}, true)
+end
+
 -- render answers with a challenge page of kind (js, pow, pow_high, captcha,
 -- managed) at level for the return path ret (rule_id: the rule that asked
 -- for it). captcha uses the site's provider unless it is marked down or
@@ -922,9 +943,29 @@ local function render(site, keys, kind, level, ret, failed, rule_id, builtin)
     ua = ua_of(var.http_user_agent), iat = now, exp = now + _M.TOKEN_TTL,
     nonce = b64.encode_base64url(assert(rand.bytes(12))), difficulty = 0, answer = "",
   }
-  local image, provider
+  local image, provider, task
+  local local_mode = native(site)
+  if level == 4 and local_mode then
+    f.nonce = f.nonce .. policy(site)
+    f.exp = now + 120
+    if kind == "captcha" and not builtin then
+      local mode = local_mode.builtin_kind
+      local result, _, data = local_puzzle(f, keys.current.id, mode)
+      if result == "issued" then
+        task = data
+        task.kind, task.alternative = mode, local_mode.alternative
+        f.answer = "v4:" .. mode .. ":" .. data.sealed
+      else
+        outcome(site, mode, result == "overload" and "overload" or "error")
+        outcome(site, mode, "fallback")
+        if local_mode.alternative == "pow_high" then kind = "pow_high" end
+      end
+    end
+  end
   local stat = kind == "pow_high" and "captcha" or kind
-  if kind == "captcha" then
+  if task then
+    stat = task.kind
+  elseif kind == "captcha" then
     provider = not builtin and _M.provider_of(site) or nil
     if provider and provider_down(provider) then
       outcome(site, provider.kind, "fallback")
@@ -938,6 +979,11 @@ local function render(site, keys, kind, level, ret, failed, rule_id, builtin)
       if answer then
         f.answer = _M.captcha_answer(keys.current, f.nonce, answer)
       else
+        if local_mode then
+          outcome(site, local_mode.builtin_kind, "error")
+          ngx.header["Retry-After"] = "5"
+          return unavailable(site)
+        end
         kind = "pow_high" -- no pool yet: the accessible alternative
       end
     end
@@ -961,13 +1007,14 @@ local function render(site, keys, kind, level, ret, failed, rule_id, builtin)
   h["X-Content-Type-Options"] = "nosniff"
   h["Referrer-Policy"] = "same-origin"
   h["X-Edgeweir-Challenge"] = f.type
+  if task then h["X-Edgeweir-Challenge-Kind"] = task.kind end
   if provider then h["X-Edgeweir-Challenge-Provider"] = provider.kind end
   if ngx.req.get_method() ~= "HEAD" then
     local lang = _M.language(var.http_accept_language)
     local title, hint = _M.custom_text(site, lang)
     ngx.print(_M.page({
       lang = lang, kind = provider and "provider" or f.type, token = _M.sign_token(keys.current, f),
-      ret = ret, difficulty = f.difficulty, image = image, nonce = nonce, error = failed,
+      ret = ret, difficulty = f.difficulty, image = image, puzzle = task, nonce = nonce, error = failed,
       id = var.edgeweir_request_id or var.request_id, title = title, hint = hint, provider = provider,
     }))
   end
@@ -1028,17 +1075,17 @@ _M.PROVIDER_FIELDS = { "token", "ticket", "randstr", "param", "lot_number", "cap
 -- ask_agent sends a provider answer to the agent; returns its outcome
 -- (pass, fail, unavailable) and reason, or nil when the agent does not
 -- answer.
-function _M.ask_agent(body)
+function _M.ask_agent(body, local_mode)
   if _M.agent_socket == "" then return nil end
   local payload = cjson.encode(body)
   local sock = ngx.socket.tcp()
-  sock:settimeout(_M.VERIFY_TIMEOUT)
+  sock:settimeout(local_mode and 1000 or _M.VERIFY_TIMEOUT)
   local ok = sock:connect("unix:" .. _M.agent_socket)
   if not ok then
     sock:close()
     return nil
   end
-  ok = sock:send("POST /v1/challenge/verify HTTP/1.0\r\nHost: agent\r\nContent-Type: application/json\r\nContent-Length: "
+  ok = sock:send("POST /v1/challenge/" .. (local_mode and "puzzle" or "verify") .. " HTTP/1.0\r\nHost: agent\r\nContent-Type: application/json\r\nContent-Length: "
     .. #payload .. "\r\nConnection: close\r\n\r\n" .. payload)
   if not ok then
     sock:close()
@@ -1061,7 +1108,7 @@ function _M.ask_agent(body)
   sock:close()
   local decoded = data and cjson.decode(data)
   if type(decoded) ~= "table" or type(decoded.outcome) ~= "string" then return nil end
-  return decoded.outcome, decoded.reason
+  return decoded.outcome, decoded.reason, decoded
 end
 
 _M.FAILURE_WINDOW = 600
@@ -1101,6 +1148,8 @@ end
 -- provider token, captcha for the built-in image and the high-difficulty
 -- proof of work, else the type.
 function _M.stat_kind(f)
+  local mode = (f.answer or ""):match("^v4:(%a+):")
+  if mode then return mode end
   if f.type == "captcha" and sub(f.answer or "", 1, 2) == "p:" then return sub(f.answer, 3) end
   if f.type == "pow" and f.level >= 4 then return "captcha" end
   return f.type
@@ -1118,39 +1167,81 @@ local function verify(site, uncounted)
     return text(413, { ["X-Edgeweir-Error"] = "too-large" }, "request too large")
   end
   ngx.req.read_body()
-  local args = ngx.req.get_post_args(16) or {}
+  local raw = ngx.req.get_body_data()
+  if not raw or #raw > 16384 then return text(413, {}, "invalid request body") end
+  local args, err = ngx.req.get_post_args(16)
+  if not args or err then return text(400, {}, "invalid fields") end
+  for _, value in pairs(args) do
+    if type(value) ~= "string" then return text(400, {}, "invalid field") end
+  end
   local token, answer = field(args, "t"), field(args, "a")
   local ret = _M.return_url(field(args, "r")) or "/"
   local keys = _M.keys()
   if not keys or not keys.current then return unavailable(site) end
   local now = _M.clock()
   local prefix, uah = prefix_of(var.remote_addr), ua_of(var.http_user_agent)
-  local f = _M.parse_token(keys, token)
-  local function failure(kind)
-    if kind then outcome(site, kind, "failed") end
-    if not uncounted then _M.failed(site, var.remote_addr) end
+  local f, why = _M.parse_token(keys, token)
+  local function retry(reason)
+    if f and f.site == site.id then outcome(site, _M.stat_kind(f), reason) end
+    if f and f.level < 4 and (reason == "used" or reason == "expired") then return redirect(303, ret) end
+    ngx.status = 409
+    ngx.header["Cache-Control"] = "no-store, private"
+    ngx.header["Content-Type"] = "text/html; charset=utf-8"
+    ngx.header["Content-Security-Policy"] = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    ngx.header["X-Edgeweir-Challenge-State"] = reason
+    local zh = _M.language(var.http_accept_language) == "zh"
+    local msg = reason == "expired" and (zh and "题目已过期" or "Challenge expired")
+      or reason == "used" and (zh and "题目已使用" or "Challenge already used")
+      or (zh and "暂时无法验证" or "Could not verify")
+    ngx.print('<!doctype html><html lang="', zh and 'zh-CN' or 'en',
+      '"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>',
+      msg, '</title><main><h1>', msg, '</h1><a href="', esc(ret), '">', zh and "重新验证" or "Try again", '</a></main></html>')
+    return ngx.exit(ngx.HTTP_OK)
   end
-  if not f or not _M.check_token(f, site.id, prefix, uah, now) then
-    failure(f and _M.stat_kind(f))
-    return redirect(303, ret) -- a new challenge on the page itself
+  if not f then
+    if why == "unknown key" then return retry("expired") end
+    return redirect(303, ret)
+  end
+  local valid = _M.check_token(f, site.id, prefix, uah, now)
+  if not valid then return retry("expired") end
+  if f.level == 4 and sub(f.nonce, 17) ~= policy(site) then return retry("expired") end
+  local origin = var.http_origin
+  if (origin and (not var.http_host or origin ~= var.scheme .. "://" .. var.http_host)) or
+    (var.http_sec_fetch_site and var.http_sec_fetch_site ~= "same-origin" and var.http_sec_fetch_site ~= "none") then
+    return text(403, {}, "invalid origin")
   end
   local stat = _M.stat_kind(f)
   local kind = (f.type == "pow" and f.level >= 4) and "pow_high" or f.type
   local alt = field(args, "alt")
-  if alt == "pow" and f.type == "captcha" then
-    return render(site, keys, "pow_high", f.level, ret, false)
-  end
   local provider = f.type == "captcha" and sub(f.answer or "", 1, 2) == "p:"
-  if alt == "builtin" and provider then
+  local mode, sealed = f.answer:match("^v4:(%a+):([%w_-]+)$")
+  local consumed, failure = _M.consume(f.nonce, f.exp, now)
+  if not consumed then return retry(failure or "used") end
+  if mode and alt then
+    if alt == "refresh" then return render(site, keys, "captcha", 4, ret, false) end
+    if alt ~= "alternative" and alt ~= "unsupported" then return retry("unsupported") end
+    outcome(site, stat, alt)
+    outcome(site, stat, "fallback")
+    return render(site, keys, _M.kind_for(4, native(site).alternative == "pow_high"), 4, ret, false, nil, true)
+  elseif alt == "pow" and f.type == "captcha" then
+    return render(site, keys, "pow_high", f.level, ret, false)
+  elseif alt == "builtin" and provider then
     outcome(site, stat, "fallback")
     return render(site, keys, "captcha", f.level, ret, false, nil, true)
   end
-  if not _M.consume(f.nonce, f.exp, now) then
-    failure(stat)
-    return redirect(303, ret)
+  if mode and args.manual then
+    outcome(site, stat, "unsupported")
+    answer = puzzle.manual(mode, args.manual)
   end
+  if not provider and (not answer or answer == "" or #answer > 64) then return retry("unsupported") end
   local ok
-  if f.type == "js" then
+  if mode then
+    local result = local_puzzle(f, f.kid, mode, sealed, answer)
+    if result ~= "pass" and result ~= "wrong_answer" then
+      return retry((result == "expired" or result == "unsupported" or result == "overload") and result or "error")
+    end
+    ok = result == "pass"
+  elseif f.type == "js" then
     ok = equal(answer, _M.sha256_hex(token))
   elseif f.type == "pow" or f.type == "managed" then
     ok = _M.pow_ok(token, answer, f.difficulty)
@@ -1161,25 +1252,27 @@ local function verify(site, uncounted)
       local v = field(args, "p_" .. name)
       if v and #v <= 8192 then widget[name] = v end
     end
-    local result
-    if current and current.kind == stat then
-      result = _M.ask_agent({ site_id = site.id, answer = widget, remote_ip = var.remote_addr,
+    if not current or current.kind ~= stat then return retry("expired") end
+    local result, detail = _M.ask_agent({ site_id = site.id, answer = widget, remote_ip = var.remote_addr,
         user_agent = type(var.http_user_agent) == "string" and sub(var.http_user_agent, 1, 512) or "", host = var.host })
-    end
     if result ~= "pass" and result ~= "fail" then
-      -- Unavailable, no answer from the agent, or another provider by now:
-      -- the built-in image captcha stands in.
-      if current and current.kind == stat then _M.mark_down(current) end
+      _M.mark_down(current)
       outcome(site, stat, "fallback")
       return render(site, keys, "captcha", f.level, ret, false, nil, true)
+    end
+    -- Widget rejection codes include stale tickets, missing fields and
+    -- provider-side errors. Only an explicit negative verdict is punitive.
+    if result == "fail" and detail ~= "wrong_answer" and detail ~= "low-score" then
+      return retry("expired")
     end
     ok = result == "pass"
   elseif f.type == "captcha" then
     ok = _M.captcha_ok(keys.by_id[f.kid], f, answer)
   end
   if not ok then
-    failure(stat)
-    return render(site, keys, kind, f.level, ret, true)
+    outcome(site, stat, "failed")
+    if not uncounted then _M.failed(site, var.remote_addr) end
+    return render(site, keys, kind, f.level, ret, true, nil, not mode and native(site) ~= nil)
   end
   if f.type == "managed" then
     local signals = tonumber(field(args, "s") or "") or 0
@@ -1195,6 +1288,7 @@ local function verify(site, uncounted)
   local value = _M.sign_pass(keys.current, site.id, level, prefix, uah, now, now + ttl)
   topstats.challenge(site.id, "passed")
   outcome(site, stat, "passed")
+  if mode then topstats.outcome(site.id, stat, "solve_ms", max(0, now - f.iat) * 1000) end
   return redirect(303, ret, _M.pass_cookie(value, ttl, var.scheme == "https"))
 end
 
