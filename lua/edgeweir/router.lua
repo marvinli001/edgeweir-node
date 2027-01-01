@@ -822,8 +822,7 @@ local function access()
   local under_attack = pctx and pctx.under_attack
   if (defend or site._guard or under_attack == true) and not exempt and (defend or not ext_allowed) and not is_local and not acme then
     local cc_level = policy.cc_level(pctx, site._cc and cc_on and cc.level(site, original_path) or 0)
-    local level, kind = challenge.required(site, cc_level, under_attack)
-    if defend and level < challenge.LEVELS.js then level, kind = challenge.LEVELS.js, "js" end
+    local level, kind = challenge.required(site, cc_level, under_attack, defend)
     local glevel, gkind = _M.greylist_level(grey, exempt, 0, nil)
     local pass = (level > 0 or glevel > 0) and challenge.pass_level(site) or 0
     -- Verified crawlers skip Under Attack and CC challenges (the site's

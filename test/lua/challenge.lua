@@ -397,6 +397,18 @@ test("challenge pages carry the token for the client and the site's difficulty",
   eq(sent.body, nil)
 end)
 
+test("a scoped defense challenge uses the site's choice with a JS minimum", function()
+  local site = { protection = { under_attack = false, under_attack_challenge = "captcha" } }
+  local level, kind = challenge.required(site, 0, nil, true)
+  eq(level, 4); eq(kind, "captcha")
+  eq(challenge.required(site, 0), 0)
+  site.protection.under_attack_challenge = "cookie302"
+  level, kind = challenge.required(site, 0, nil, true)
+  eq(level, 2); eq(kind, "js")
+  site._config = { platform_protection = { under_attack = true, challenge = "pow" } }
+  eq(challenge.required(site, 0, nil, true), 3)
+end)
+
 test("required level: the strongest of platform, site and CC", function()
   local site = { id = "s", _config = {}, protection = { under_attack = true, under_attack_challenge = "js", cc = { high_pow = true } } }
   local level, kind = challenge.required(site, 0)

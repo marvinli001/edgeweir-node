@@ -1320,7 +1320,7 @@ end
 -- from cc_level(site)); 0 when none. under_attack, when not nil, turns the
 -- site's Under Attack on or off for this request (config rules); the
 -- platform's is not affected. Under Attack may ask for managed (level 3).
-function _M.required(site, cc_level, under_attack)
+function _M.required(site, cc_level, under_attack, defend)
   local level, kind = 0, nil
   local cfg = site._config
   local pp = cfg and cfg.platform_protection
@@ -1330,11 +1330,12 @@ function _M.required(site, cc_level, under_attack)
   local p = type(site.protection) == "table" and site.protection or nil
   local ua = p ~= nil and p.under_attack == true
   if under_attack ~= nil then ua = under_attack end
-  if ua then
+  if ua or defend then
     local k = p and p.under_attack_challenge
     local l = _M.LEVELS[k] or 2
     if l > level then level, kind = l, _M.LEVELS[k] and k or "js" end
   end
+  if defend and level < _M.LEVELS.js then level, kind = _M.LEVELS.js, "js" end
   if p and p.cc and cc_level and cc_level > level then
     level, kind = cc_level, _M.kind_for(cc_level, p.cc.high_pow == true)
   end
